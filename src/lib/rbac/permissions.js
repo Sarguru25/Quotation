@@ -49,6 +49,15 @@ export const PERMISSIONS = {
     VIEW: "pricedata.view",
     MANAGE: "pricedata.manage",
   },
+  SELECTION: {
+    CREATE: "selection.create",
+    VIEW: "selection.view",
+    EDIT: "selection.edit",
+    DELETE: "selection.delete",
+    APPROVE: "selection.approve",
+    CONVERT_QUOTATION: "selection.convert_quotation",
+    VIEW_ALL: "selection.view_all",
+  },
   CUSTOM_QUOTE: {
     CREATE: "customquote.create",
     VIEW: "customquote.view",
@@ -88,6 +97,7 @@ export const DEFAULT_ROLES = {
       PERMISSIONS.VIEW_REPORTS,
       PERMISSIONS.PRICE_DATA.VIEW, PERMISSIONS.PRICE_DATA.MANAGE,
       PERMISSIONS.CUSTOM_QUOTE.CREATE, PERMISSIONS.CUSTOM_QUOTE.VIEW, PERMISSIONS.CUSTOM_QUOTE.EDIT, PERMISSIONS.CUSTOM_QUOTE.DELETE,
+      PERMISSIONS.SELECTION.CREATE, PERMISSIONS.SELECTION.VIEW, PERMISSIONS.SELECTION.EDIT, PERMISSIONS.SELECTION.DELETE, PERMISSIONS.SELECTION.APPROVE, PERMISSIONS.SELECTION.CONVERT_QUOTATION, PERMISSIONS.SELECTION.VIEW_ALL,
       PERMISSIONS.VISIT.CREATE, PERMISSIONS.VISIT.VIEW, PERMISSIONS.VISIT.EDIT, PERMISSIONS.VISIT.DELETE
     ]
   },
@@ -101,6 +111,7 @@ export const DEFAULT_ROLES = {
       PERMISSIONS.PRODUCT.VIEW,
       PERMISSIONS.PRICE_DATA.VIEW,
       PERMISSIONS.CUSTOM_QUOTE.CREATE, PERMISSIONS.CUSTOM_QUOTE.VIEW, PERMISSIONS.CUSTOM_QUOTE.EDIT,
+      PERMISSIONS.SELECTION.CREATE, PERMISSIONS.SELECTION.VIEW, PERMISSIONS.SELECTION.EDIT, PERMISSIONS.SELECTION.CONVERT_QUOTATION,
       PERMISSIONS.VISIT.CREATE, PERMISSIONS.VISIT.VIEW, PERMISSIONS.VISIT.EDIT
     ]
   },
@@ -114,6 +125,7 @@ export const DEFAULT_ROLES = {
       PERMISSIONS.PRODUCT.VIEW,
       PERMISSIONS.PRICE_DATA.VIEW,
       PERMISSIONS.CUSTOM_QUOTE.VIEW,
+      PERMISSIONS.SELECTION.VIEW,
       PERMISSIONS.VISIT.VIEW
     ]
   }
@@ -122,7 +134,14 @@ export const DEFAULT_ROLES = {
 export const hasPermission = (userPermissions, requiredPermission) => {
   if (!userPermissions) return false;
   // Admin wildcard or exact match
-  return userPermissions.includes("*") || userPermissions.includes(requiredPermission);
+  if (userPermissions.includes("*") || userPermissions.includes(requiredPermission)) return true;
+
+  // Backward compatibility alias for customquote -> selection
+  if (requiredPermission.startsWith("selection.")) {
+    const action = requiredPermission.replace("selection.", "");
+    if (userPermissions.includes(`customquote.${action}`)) return true;
+  }
+  return false;
 };
 
 export const hasAnyPermission = (userPermissions, requiredPermissionsArray) => {

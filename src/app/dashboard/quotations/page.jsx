@@ -127,6 +127,7 @@ export default function QuotationsPage() {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editingQuoteStatus, setEditingQuoteStatus] = useState(null);
+  const [isCloning, setIsCloning] = useState(false);
   const [savingAction, setSavingAction] = useState(null); // 'draft' | 'submit' | null
   const saving = Boolean(savingAction);
   const [toastMsg, setToastMsg] = useState(null);
@@ -331,6 +332,7 @@ export default function QuotationsPage() {
     if (urlParams.get("new") === "true") {
       const pendingItems = localStorage.getItem("pending_quotation_items");
       const prefillCustomerId = urlParams.get("customerId");
+      const selectionNumber = urlParams.get("selectionNumber");
 
       if (pendingItems) {
         try {
@@ -338,7 +340,8 @@ export default function QuotationsPage() {
           setForm(prev => ({
             ...prev,
             line_items: items,
-            customer_id: prefillCustomerId || prev.customer_id
+            customer_id: prefillCustomerId || prev.customer_id,
+            reference_number: selectionNumber ? `Ref: ${selectionNumber}` : prev.reference_number
           }));
           if (canCreate) {
             setOpen(true);
@@ -366,6 +369,12 @@ export default function QuotationsPage() {
     const editId = urlParams.get("edit");
     if (editId) {
       openEditModal({ estimate_id: editId });
+      window.history.replaceState({}, '', '/dashboard/quotations');
+    }
+
+    const cloneId = urlParams.get("clone");
+    if (cloneId) {
+      openEditModal({ estimate_id: cloneId }, true);
       window.history.replaceState({}, '', '/dashboard/quotations');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -471,6 +480,7 @@ export default function QuotationsPage() {
       setOpen(false);
       setEditingId(null);
       setEditingQuoteStatus(null);
+      setIsCloning(false);
       setForm(initialFormState);
       fetchQuotes();
     } catch (err) {
@@ -492,11 +502,18 @@ export default function QuotationsPage() {
     } catch { showToast("Something went wrong", "error"); }
   }
 
-  async function openEditModal(quote) {
+  async function openEditModal(quote, isClone = false) {
     const id = quote.zoho_estimate_id || quote.estimate_id || quote._id;
-    setEditingId(id);
     const initialStatus = (quote.status || "").toLowerCase();
-    setEditingQuoteStatus(initialStatus);
+
+    if (!isClone && (initialStatus === "approved" || initialStatus === "accepted")) {
+      showToast("Approved or accepted quotations cannot be edited.", "error");
+      return;
+    }
+
+    setIsCloning(isClone);
+    setEditingId(isClone ? null : id);
+    setEditingQuoteStatus(isClone ? null : initialStatus);
     try {
       const res = await fetch(`/api/zoho/quotes/${id}`);
       const fullQuote = await res.json();
@@ -506,25 +523,35 @@ export default function QuotationsPage() {
         setOpen(false);
         setEditingId(null);
         setEditingQuoteStatus(null);
+        setIsCloning(false);
         return;
       }
 
       if (fullQuote) {
-        setEditingQuoteStatus((fullQuote.status || initialStatus || "").toLowerCase());
+        const fetchedStatus = (fullQuote.status || initialStatus || "").toLowerCase();
+        if (!isClone && (fetchedStatus === "approved" || fetchedStatus === "accepted")) {
+          showToast("Approved or accepted quotations cannot be edited.", "error");
+          setOpen(false);
+          setEditingId(null);
+          setEditingQuoteStatus(null);
+          return;
+        }
+
+        setEditingQuoteStatus(isClone ? null : fetchedStatus);
         setForm({
           customer_id: fullQuote.customer_id || "",
           customer_name: fullQuote.customer_name || "",
-          estimate_number: fullQuote.estimate_number || "",
-          reference_number: fullQuote.reference_number || "",
+          estimate_number: isClone ? "" : (fullQuote.estimate_number || ""),
+          reference_number: isClone ? "" : (fullQuote.reference_number || ""),
           subject: fullQuote.subject || fullQuote.subject_content || "",
-          date: fullQuote.date || new Date().toISOString().split("T")[0],
+          date: isClone ? new Date().toISOString().split("T")[0] : (fullQuote.date || new Date().toISOString().split("T")[0]),
           expiry_date: fullQuote.expiry_date || "",
           notes: fullQuote.notes || "We thank you for your enquiry and look forward for your confirmation of order.",
           terms: fullQuote.terms || "",
           discount_percent: fullQuote.discount || 0,
           adjustment: fullQuote.adjustment || 0,
           line_items: fullQuote.line_items?.map((item) => ({
-            line_item_id: item.line_item_id,
+            ...(isClone ? {} : { line_item_id: item.line_item_id }),
             item_id: item.item_id,
             name: item.name || "",
             description: item.description || "",
@@ -535,7 +562,7 @@ export default function QuotationsPage() {
           cf_quotation_creater: fullQuote.custom_fields?.find(cf => cf.api_name === "cf_quotation_creater")?.value || "",
           salesperson: fullQuote.salesperson_name || fullQuote.salesperson_id || "",
           project_name: fullQuote.project_id || fullQuote.custom_fields?.find(cf => cf.api_name === "cf_project_name" || cf.api_name === "project_name")?.value || "",
-          offer_status: fullQuote.custom_fields?.find(cf => cf.api_name === "cf_offer_status" || cf.api_name === "offer_status")?.value || "Open",
+          offer_status: isClone ? "Open" : (fullQuote.custom_fields?.find(cf => cf.api_name === "cf_offer_status" || cf.api_name === "offer_status")?.value || "Open"),
           estimated_margin: fullQuote.custom_fields?.find(cf => cf.api_name === "cf_estimated_margin" || cf.api_name === "estimated_margin")?.value || "",
           epc_customer: fullQuote.custom_fields?.find(cf => cf.api_name === "cf_epc_customer" || cf.api_name === "epc_customer")?.value || "",
           project: fullQuote.custom_fields?.find(cf => cf.api_name === "cf_project" || cf.api_name === "project")?.value || "",
@@ -687,13 +714,22 @@ export default function QuotationsPage() {
                 </td>
                 <td className="px-5 py-4 text-center">
                   <div className="flex items-center justify-center gap-2">
-                    {canEdit && (
+                    {canEdit && rowStatus !== "approved" && rowStatus !== "accepted" && (
                       <button
                         onClick={() => openEditModal(q)}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-colors"
                         title="Edit"
                       >
                         <Edit size={15} />
+                      </button>
+                    )}
+                    {(canCreate || canEdit) && (
+                      <button
+                        onClick={() => openEditModal(q, true)}
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-green-600 hover:bg-green-50 transition-colors"
+                        title="Clone"
+                      >
+                        <svg className="w-[15px] h-[15px]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" /></svg>
                       </button>
                     )}
                     {canDelete && (
@@ -720,7 +756,7 @@ export default function QuotationsPage() {
               <div className="flex items-center gap-2">
                 <FileText className="w-5 h-5 text-gray-600" />
                 <h2 className="text-xl font-semibold text-gray-800 tracking-tight">
-                  {editingId ? "Edit Estimate" : "New Estimate"}
+                  {editingId ? "Edit Estimate" : isCloning ? "Clone Estimate" : "New Estimate"}
                 </h2>
               </div>
               <button
@@ -728,6 +764,7 @@ export default function QuotationsPage() {
                   setOpen(false);
                   setEditingId(null);
                   setEditingQuoteStatus(null);
+                  setIsCloning(false);
                 }}
                 className="p-1.5 rounded-full text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors"
               >
@@ -1091,6 +1128,7 @@ export default function QuotationsPage() {
                     setOpen(false);
                     setEditingId(null);
                     setEditingQuoteStatus(null);
+                    setIsCloning(false);
                   }}
                   disabled={saving}
                   className="bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 px-5 py-2 rounded-md text-sm font-medium transition-colors"

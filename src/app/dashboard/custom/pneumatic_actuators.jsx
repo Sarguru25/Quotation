@@ -1,10 +1,11 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { Plus, RefreshCw, Trash2, Edit2, Settings, Archive, ChevronDown, CheckCircle2, Box, PackagePlus, FileText } from "lucide-react";
+import { Plus, RefreshCw, Trash2, Edit2, Settings, Archive, ChevronDown, CheckCircle2, Box, PackagePlus, FileText, Sparkles, X, AlertCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
-// Helper: get matching double-acting actuator (torque >= required)
-const getDoubleActingMatch = (requiredTorque, airPressureBar, daData) => {
+
+// Helper: get matching double-acting actuator (torque >= required) and potential alternative (<10% deficit)
+const getDoubleActingMatchWithAlternative = (requiredTorque, airPressureBar, daData) => {
   const pressureKey = String(airPressureBar);
 
   const sorted = [...daData].sort(
@@ -13,67 +14,213 @@ const getDoubleActingMatch = (requiredTorque, airPressureBar, daData) => {
       (b?.torque_nm?.[pressureKey] || 0)
   );
 
-  const matched = sorted.find(
+  const matchIndex = sorted.findIndex(
     (item) => (item?.torque_nm?.[pressureKey] || 0) >= requiredTorque
   );
 
-  return matched || sorted[sorted.length - 1] || null;
+  const standardMatch = matchIndex !== -1 ? sorted[matchIndex] : (sorted[sorted.length - 1] || null);
+
+  let alternativeMatch = null;
+  let diffPercentage = 0;
+  let diffTorque = 0;
+  let lowerTorque = 0;
+
+  if (matchIndex > 0 && requiredTorque > 0) {
+    const lowerMatch = sorted[matchIndex - 1];
+    lowerTorque = lowerMatch?.torque_nm?.[pressureKey] || 0;
+
+    if (lowerTorque > 0 && requiredTorque > lowerTorque) {
+      diffTorque = requiredTorque - lowerTorque;
+      diffPercentage = (diffTorque / lowerTorque) * 100;
+
+      // Within 10% difference
+      if (diffPercentage <= 10) {
+        alternativeMatch = lowerMatch;
+      }
+    }
+  }
+
+  return {
+    standardMatch,
+    alternativeMatch,
+    diffPercentage: Number(diffPercentage.toFixed(2)),
+    diffTorque: Number(diffTorque.toFixed(1)),
+    lowerTorque,
+    standardTorque: standardMatch?.torque_nm?.[pressureKey] || 0
+  };
 };
 
-// Helper: get matching single-acting actuator
-const getSingleActingMatch = (
-  requiredTorque,
+// Helper: extract SA torque pairs based on failPosition and single/four torque mode
+// Piston 0 = air_pressure_bar.start, Piston 90 = air_pressure_bar.end
+// Spring 90 = spring_output.start, Spring 0 = spring_output.end
+const getSingleActingTorquePairs = (item, pressureKey, failPosition, isFourTorqueMode, torques) => {
+  const pressureData = item?.air_pressure_bar?.[pressureKey];
+  const springData = item?.spring_output;
+  if (!pressureData || !springData) return null;
+
+  const piston0 = Number(pressureData.start || 0);
+  const piston90 = Number(pressureData.end || 0);
+  const spring90 = Number(springData.start || 0);
+  const spring0 = Number(springData.end || 0);
+
+  const isFailOpen = failPosition === "Fail Open - Single Acting";
+
+  if (isFourTorqueMode) {
+    const { bto = 0, eto = 0, btc = 0, etc = 0 } = torques || {};
+    if (isFailOpen) {
+      // fail_open: BTO -> Spring 90, ETO -> Spring 0, BTC -> Piston 0, ETC -> Piston 90
+      return [
+        { label: "BTO (Spring 90)", required: bto, actual: spring90 },
+        { label: "ETO (Spring 0)", required: eto, actual: spring0 },
+        { label: "BTC (Piston 0)", required: btc, actual: piston0 },
+        { label: "ETC (Piston 90)", required: etc, actual: piston90 },
+      ];
+    } else {
+      // fail_close: BTO -> Piston 0, ETO -> Piston 90, BTC -> Spring 90, ETC -> Spring 0
+      return [
+        { label: "BTO (Piston 0)", required: bto, actual: piston0 },
+        { label: "ETO (Piston 90)", required: eto, actual: piston90 },
+        { label: "BTC (Spring 90)", required: btc, actual: spring90 },
+        { label: "ETC (Spring 0)", required: etc, actual: spring0 },
+      ];
+    }
+  } else {
+    const singleReq = torques?.single || 0;
+    if (isFailOpen) {
+      // fail_open (1 torque): check air_pressure_bar end (Piston 90) and spring_output start (Spring 90)
+      return [
+        { label: "Piston 90 (Air End)", required: singleReq, actual: piston90 },
+        { label: "Spring 90 (Spring Start)", required: singleReq, actual: spring90 },
+      ];
+    } else {
+      // fail_close (1 torque): check air_pressure_bar start (Piston 0) and spring_output end (Spring 0)
+      return [
+        { label: "Piston 0 (Air Start)", required: singleReq, actual: piston0 },
+        { label: "Spring 0 (Spring End)", required: singleReq, actual: spring0 },
+      ];
+    }
+  }
+};
+
+// Helper: get matching single-acting actuator with 10% alternative support
+const getSingleActingMatchWithAlternative = (
+  torques,
   airPressureBar,
-  saData
+  saData,
+  failPosition,
+  isFourTorqueMode
 ) => {
   const pressureKey = String(airPressureBar);
 
-  // 1. Filter matching models
+  const hasRequired = isFourTorqueMode
+    ? (torques?.bto > 0 || torques?.eto > 0 || torques?.btc > 0 || torques?.etc > 0)
+    : (torques?.single > 0);
+
+  // 1. Filter matching models (all required torques satisfied)
   const valid = (saData || []).filter((item) => {
-    const pressureData = item?.air_pressure_bar?.[pressureKey];
-    const springData = item?.spring_output;
-
-    if (!pressureData || !springData) return false;
-
-    const airStart = Number(pressureData.start || 0);
-    const airEnd = Number(pressureData.end || 0);
-    const springStart = Number(springData.start || 0);
-    const springEnd = Number(springData.end || 0);
-
-    // BOTH air pressure and spring output must be greater than or equal to required torque
-    return (
-      airStart >= requiredTorque && 
-      airEnd >= requiredTorque && 
-      springStart >= requiredTorque && 
-      springEnd >= requiredTorque
-    );
+    const pairs = getSingleActingTorquePairs(item, pressureKey, failPosition, isFourTorqueMode, torques);
+    if (!pairs) return false;
+    return pairs.every((p) => p.actual > 0 && p.actual >= p.required);
   });
 
-  // 3. No matches
-  if ((valid?.length || 0) === 0) return null;
+  let standardMatch = null;
+  if (valid.length > 0) {
+    // Prefer even spring_qty
+    const evenSpringMatches = valid.filter((item) => item.spring_qty % 2 === 0);
+    const finalPool = evenSpringMatches.length > 0 ? evenSpringMatches : valid;
 
-  // 4. Prefer even spring_qty
-  const evenSpringMatches = valid.filter(
-    (item) => item.spring_qty % 2 === 0
-  );
+    // Sort by closest match (smallest air_pressure_bar.start, then price)
+    finalPool.sort((a, b) => {
+      const aStart = a.air_pressure_bar?.[pressureKey]?.start || 0;
+      const bStart = b.air_pressure_bar?.[pressureKey]?.start || 0;
+      if (aStart !== bStart) return aStart - bStart;
+      return (a.price_inr || 0) - (b.price_inr || 0);
+    });
 
-  const finalPool =
-    (evenSpringMatches?.length || 0) > 0
-      ? evenSpringMatches
-      : valid;
+    standardMatch = finalPool[0];
+  }
 
-  // 5. Sort by closest match
-  finalPool.sort((a, b) => {
-    const aStart =
-      a.air_pressure_bar?.[pressureKey]?.start || 0;
+  let alternativeMatch = null;
+  let diffPercentage = 0;
+  let diffTorque = 0;
+  let lowerTorque = 0;
 
-    const bStart =
-      b.air_pressure_bar?.[pressureKey]?.start || 0;
+  if (hasRequired) {
+    // Find candidates that don't satisfy all >= conditions, but every deficit is <= 10%
+    const candidates = (saData || [])
+      .map((item) => {
+        const pairs = getSingleActingTorquePairs(item, pressureKey, failPosition, isFourTorqueMode, torques);
+        if (!pairs) return null;
 
-    return aStart - bStart;
-  });
+        // If it already satisfies all, it's not a lower alternative
+        const satisfiesAll = pairs.every((p) => p.actual > 0 && p.actual >= p.required);
+        if (satisfiesAll) return null;
 
-  return finalPool[0];
+        // Every pair with required > 0 must have actual > 0
+        const activePairs = pairs.filter((p) => p.required > 0);
+        if (activePairs.length === 0 || activePairs.some((p) => p.actual <= 0)) return null;
+
+        let maxDeficitPct = 0;
+        let maxDeficitNm = 0;
+        for (const p of activePairs) {
+          if (p.actual < p.required) {
+            const dNm = p.required - p.actual;
+            const dPct = (dNm / p.actual) * 100;
+            if (dPct > maxDeficitPct) {
+              maxDeficitPct = dPct;
+              maxDeficitNm = dNm;
+            }
+          }
+        }
+
+        if (maxDeficitPct > 0 && maxDeficitPct <= 10) {
+          const minActual = Math.min(...activePairs.map((p) => p.actual));
+          return {
+            item,
+            maxDeficitPct,
+            maxDeficitNm,
+            minActual,
+          };
+        }
+        return null;
+      })
+      .filter(Boolean);
+
+    if (candidates.length > 0) {
+      // Prefer even spring_qty if available
+      const evenCandidates = candidates.filter((c) => c.item.spring_qty % 2 === 0);
+      const pool = evenCandidates.length > 0 ? evenCandidates : candidates;
+
+      // Sort by smallest deficit percentage (closest to meeting the requirement)
+      pool.sort((a, b) => a.maxDeficitPct - b.maxDeficitPct);
+
+      const best = pool[0];
+      if (!standardMatch || best.item.model !== standardMatch.model) {
+        alternativeMatch = best.item;
+        diffPercentage = best.maxDeficitPct;
+        diffTorque = best.maxDeficitNm;
+        lowerTorque = best.minActual;
+      }
+    }
+  }
+
+  let stdTorque = 0;
+  if (standardMatch) {
+    const stdPairs = getSingleActingTorquePairs(standardMatch, pressureKey, failPosition, isFourTorqueMode, torques);
+    const activeStd = (stdPairs || []).filter((p) => p.required > 0);
+    stdTorque = activeStd.length > 0
+      ? Math.min(...activeStd.map((p) => p.actual))
+      : (standardMatch?.air_pressure_bar?.[pressureKey]?.start || 0);
+  }
+
+  return {
+    standardMatch,
+    alternativeMatch,
+    diffPercentage: Number(diffPercentage.toFixed(2)),
+    diffTorque: Number(diffTorque.toFixed(1)),
+    lowerTorque,
+    standardTorque: stdTorque,
+  };
 };
 
 export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
@@ -116,6 +263,11 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
   const [isoMounting, setIsoMounting] = useState("None");
   const [shaftProfile, setShaftProfile] = useState("Double Square");
   const [inputTorqueWOFOS, setInputTorqueWOFOS] = useState("");
+  const [useFourTorques, setUseFourTorques] = useState(false);
+  const [torqueBTO, setTorqueBTO] = useState("");
+  const [torqueETO, setTorqueETO] = useState("");
+  const [torqueBTC, setTorqueBTC] = useState("");
+  const [torqueETC, setTorqueETC] = useState("");
   const [factorOfSafety, setFactorOfSafety] = useState("30%");
   const [airPressure, setAirPressure] = useState("2");
   const [failPosition, setFailPosition] = useState("Fail Stay - Double Acting");
@@ -156,50 +308,98 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
   const [outputAdaptorPrice, setOutputAdaptorPrice] = useState(0);
 
   // ========== DERIVED VALUES from inputs (used in formulas) ==========
-  const inputTorqueNum = parseFloat(inputTorqueWOFOS) || 0;
   const safetyFactorNum = parseFloat(factorOfSafety) / 100;
-  const inputTorqueWithFOS = inputTorqueNum * (1 + safetyFactorNum);
   const airPressureNum = parseFloat(airPressure);
   const adaptorRequired = shaftProfile !== "Double Square" ? "Yes" : "No";
   const actuatorType = failPosition === "Fail Stay - Double Acting" ? "Double Acting (DA)" : "Single Acting (SA)";
+  const isFourTorqueMode = actuatorType === "Single Acting (SA)" && useFourTorques;
 
-  // ========== ACTUATOR MATCHING (for formulas) ==========
-  const doubleActingMatch = useMemo(() => {
-    if (actuatorType !== "Double Acting (DA)") return null;
+  const singleTorqueNum = parseFloat(inputTorqueWOFOS) || 0;
+  const singleTorqueWithFOS = singleTorqueNum * (1 + safetyFactorNum);
 
-    // Get selected dataset dynamically
-    const selectedDaData = (dbDaData || []).filter(item => item?.series === `${actuatorSeries}_DA` || item?.series === actuatorSeries);
+  const btoNum = parseFloat(torqueBTO) || 0;
+  const etoNum = parseFloat(torqueETO) || 0;
+  const btcNum = parseFloat(torqueBTC) || 0;
+  const etcNum = parseFloat(torqueETC) || 0;
 
-    return getDoubleActingMatch(
-      inputTorqueWithFOS,
-      airPressureNum,
-      selectedDaData
-    );
+  const btoWithFOS = btoNum * (1 + safetyFactorNum);
+  const etoWithFOS = etoNum * (1 + safetyFactorNum);
+  const btcWithFOS = btcNum * (1 + safetyFactorNum);
+  const etcWithFOS = etcNum * (1 + safetyFactorNum);
+
+  const inputTorqueNum = isFourTorqueMode
+    ? Math.max(btoNum, etoNum, btcNum, etcNum)
+    : singleTorqueNum;
+  const inputTorqueWithFOS = isFourTorqueMode
+    ? Math.max(btoWithFOS, etoWithFOS, btcWithFOS, etcWithFOS)
+    : singleTorqueWithFOS;
+
+  // ========== ACTUATOR SELECTION & 10% ALTERNATIVE LOGIC ==========
+  const [selectedModelChoice, setSelectedModelChoice] = useState(null);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [lastPromptedKey, setLastPromptedKey] = useState("");
+
+  const matchResult = useMemo(() => {
+    if (actuatorType === "Double Acting (DA)") {
+      const selectedDaData = (dbDaData || []).filter(item => item?.series === `${actuatorSeries}_DA` || item?.series === actuatorSeries);
+      return getDoubleActingMatchWithAlternative(
+        singleTorqueWithFOS,
+        airPressureNum,
+        selectedDaData
+      );
+    } else if (actuatorType === "Single Acting (SA)") {
+      const selectedSaData = (dbSaData || []).filter(item => item?.series === `${actuatorSeries}_SA` || item?.series === actuatorSeries);
+      const torques = isFourTorqueMode
+        ? { bto: btoWithFOS, eto: etoWithFOS, btc: btcWithFOS, etc: etcWithFOS }
+        : { single: singleTorqueWithFOS };
+      return getSingleActingMatchWithAlternative(
+        torques,
+        airPressureNum,
+        selectedSaData,
+        failPosition,
+        isFourTorqueMode
+      );
+    }
+    return null;
   }, [
     actuatorType,
     actuatorSeries,
-    inputTorqueWithFOS,
+    failPosition,
+    isFourTorqueMode,
+    singleTorqueWithFOS,
+    btoWithFOS,
+    etoWithFOS,
+    btcWithFOS,
+    etcWithFOS,
     airPressureNum,
-    dbDaData
-  ]);
-
-  const singleActingMatch = useMemo(() => {
-    if (actuatorType !== "Single Acting (SA)") return null;
-
-    const selectedSaData = (dbSaData || []).filter(item => item?.series === `${actuatorSeries}_SA` || item?.series === actuatorSeries);
-
-    return getSingleActingMatch(
-      inputTorqueWithFOS,
-      airPressureNum,
-      selectedSaData
-    );
-  }, [
-    actuatorType,
-    inputTorqueWithFOS,
-    airPressureNum,
-    actuatorSeries,
+    dbDaData,
     dbSaData
   ]);
+
+  const standardMatch = matchResult?.standardMatch || null;
+  const alternativeMatch = matchResult?.alternativeMatch || null;
+  const hasAlternative = Boolean(alternativeMatch);
+
+  // Track unique torque configuration to prompt user once per torque input
+  const currentTorqueKey = isFourTorqueMode
+    ? `4T_${btoWithFOS.toFixed(1)}_${etoWithFOS.toFixed(1)}_${btcWithFOS.toFixed(1)}_${etcWithFOS.toFixed(1)}_${airPressureNum}_${failPosition}_${actuatorSeries}_${alternativeMatch?.model || 'none'}`
+    : `1T_${singleTorqueWithFOS.toFixed(1)}_${airPressureNum}_${failPosition}_${actuatorSeries}_${alternativeMatch?.model || 'none'}`;
+
+  useEffect(() => {
+    if (inputTorqueNum > 0 && hasAlternative && alternativeMatch && standardMatch) {
+      if (lastPromptedKey !== currentTorqueKey) {
+        setIsModalOpen(true);
+        setLastPromptedKey(currentTorqueKey);
+        setSelectedModelChoice(null); // Reset manual choice when inputs change
+      }
+    } else if (!hasAlternative && selectedModelChoice) {
+      setSelectedModelChoice(null);
+    }
+  }, [currentTorqueKey, hasAlternative, inputTorqueNum, alternativeMatch, standardMatch, lastPromptedKey, selectedModelChoice]);
+
+  // The model in effect: user's manual modal choice or standard formula match
+  const effectiveMatch = selectedModelChoice || standardMatch;
+
   // ========== RECALCULATE FUNCTION (sets all output fields from formulas) ==========
   const recalculateOutputs = useCallback(() => {
     // Type
@@ -209,15 +409,14 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
     // Output Torque
     let newOutputTorque = 0;
 
-    if (actuatorType === "Double Acting (DA)" && doubleActingMatch) {
-      newOutputTorque =
-        doubleActingMatch?.torque_nm?.[String(airPressureNum)] || 0;
-    } else if (
-      actuatorType === "Single Acting (SA)" &&
-      singleActingMatch
-    ) {
-      newOutputTorque =
-        singleActingMatch?.air_pressure_bar?.[String(airPressureNum)]?.start || 0;
+    if (effectiveMatch) {
+      if (actuatorType === "Double Acting (DA)") {
+        newOutputTorque =
+          effectiveMatch?.torque_nm?.[String(airPressureNum)] || 0;
+      } else if (actuatorType === "Single Acting (SA)") {
+        newOutputTorque =
+          effectiveMatch?.air_pressure_bar?.[String(airPressureNum)]?.start || 0;
+      }
     }
 
     setOutputTorque(newOutputTorque);
@@ -237,21 +436,12 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
     if (actuatorType === "Double Acting (DA)") {
       setOutputSpringQty("-");
     } else {
-      setOutputSpringQty(singleActingMatch?.spring_qty || "");
+      setOutputSpringQty(effectiveMatch?.spring_qty || "");
     }
 
     // Model & Metadata
-    let newModel = "";
-    let matchData = null;
-
-    if (actuatorType === "Double Acting (DA)" && doubleActingMatch) {
-      newModel = doubleActingMatch.model;
-      matchData = doubleActingMatch;
-    } else if (actuatorType === "Single Acting (SA)" && singleActingMatch) {
-      newModel = singleActingMatch.model;
-      matchData = singleActingMatch;
-    }
-    setOutputModel(newModel);
+    const matchData = effectiveMatch;
+    setOutputModel(effectiveMatch?.model || "");
 
     // Metadata directly from the database schema
     setOutputMountingStandard(matchData?.mounting || "");
@@ -282,8 +472,7 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
 
     // Product is fixed
     setOutputProduct("Pneumatic Actuator");
-    // Material, Temp, Protection, Travel, Media are static (could be overridden)
-  }, [actuatorType, doubleActingMatch, singleActingMatch, airPressureNum, inputTorqueNum, adaptorRequired, valveType, failPosition]);
+  }, [actuatorType, effectiveMatch, airPressureNum, inputTorqueNum, adaptorRequired, valveType, failPosition]);
 
   // Recalculate whenever inputs that affect formulas change
   useEffect(() => {
@@ -351,6 +540,11 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
       setIsoMounting(editProduct.isoMounting || "None");
       setShaftProfile(editProduct.shaftProfile || "Double Square");
       setInputTorqueWOFOS(editProduct.inputTorqueWOFOS || "");
+      setUseFourTorques(Boolean(editProduct.useFourTorques));
+      setTorqueBTO(editProduct.torqueBTO || "");
+      setTorqueETO(editProduct.torqueETO || "");
+      setTorqueBTC(editProduct.torqueBTC || "");
+      setTorqueETC(editProduct.torqueETC || "");
       setFactorOfSafety(editProduct.factorOfSafety || "30%");
       setAirPressure(editProduct.airPressure || "2");
       setFailPosition(editProduct.failPosition || "Fail Stay - Double Acting");
@@ -371,19 +565,27 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
   }, [editProduct]);
 
   const addToQuotation = () => {
-    const description = `Model = ${outputModel}\nSize = ${size}\nTorque w/ FOS = ${inputTorqueWithFOS.toFixed(1)}\nAir Pressure = ${airPressure}\nActuator Type = ${outputType}\nOperation Principle = ${outputOperationPrinciple}`;
+    const torqueSummary = isFourTorqueMode
+      ? `BTO=${btoWithFOS.toFixed(1)}, ETO=${etoWithFOS.toFixed(1)}, BTC=${btcWithFOS.toFixed(1)}, ETC=${etcWithFOS.toFixed(1)}`
+      : `${inputTorqueWithFOS.toFixed(1)}`;
+    const description = `Model = ${outputModel}\nSize = ${size}\nTorque w/ FOS = ${torqueSummary}\nAir Pressure = ${airPressure}\nActuator Type = ${outputType}\nOperation Principle = ${outputOperationPrinciple}`;
 
     const newProduct = {
       id: editProduct ? editProduct.id : Date.now(),
       productCategory: 'Pneumatic Actuator',
       description,
-      detailsSummary: `Valve: ${valveType}, Size: ${size}\nTorque: ${inputTorqueWithFOS.toFixed(1)}, Air: ${airPressure}\nOperation: ${outputOperationPrinciple}`,
+      detailsSummary: `Valve: ${valveType}, Size: ${size}\nTorque: ${torqueSummary}, Air: ${airPressure}\nOperation: ${outputOperationPrinciple}`,
       valveType,
       size,
       tagNo,
       isoMounting,
       shaftProfile,
       inputTorqueWOFOS,
+      useFourTorques: isFourTorqueMode,
+      torqueBTO,
+      torqueETO,
+      torqueBTC,
+      torqueETC,
       factorOfSafety,
       airPressure: String(airPressureNum),
       failPosition,
@@ -423,6 +625,10 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
       setTagNo("");
       setSize("");
       setInputTorqueWOFOS("");
+      setTorqueBTO("");
+      setTorqueETO("");
+      setTorqueBTC("");
+      setTorqueETC("");
       setDiscount(0);
       setAfrDiscount(0);
       setLsDiscount(0);
@@ -516,10 +722,101 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
                 <input type="text" value={adaptorRequired} readOnly className={readOnlyClass} />
               </div>
 
-              <div>
-                <label className={labelClass}>Input Torque (Nm) W/O FOS</label>
-                <input type="number" step="any" value={inputTorqueWOFOS} onChange={(e) => setInputTorqueWOFOS(e.target.value)} className={inputClass} placeholder="0.00" />
-              </div>
+              {isFourTorqueMode ? (
+                <div className="md:col-span-2 bg-blue-50/40 border border-blue-100 rounded-xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-gray-700 uppercase tracking-wide">
+                      Input Torques (Nm) W/O FOS — Single Acting
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-semibold text-blue-700 select-none">
+                      <input
+                        type="checkbox"
+                        checked={useFourTorques}
+                        onChange={(e) => setUseFourTorques(e.target.checked)}
+                        className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      Use 4 Torques (BTO, ETO, BTC, ETC)
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                        BTO <span className="text-gray-400 font-normal">({failPosition === "Fail Open - Single Acting" ? "Spring 90" : "Piston 0"})</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={torqueBTO}
+                        onChange={(e) => setTorqueBTO(e.target.value)}
+                        className={inputClass}
+                        placeholder="Break to Open"
+                      />
+                      <span className="text-[10px] text-gray-500 mt-1 block">w/ FOS: <b>{btoWithFOS.toFixed(1)}</b></span>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                        ETO <span className="text-gray-400 font-normal">({failPosition === "Fail Open - Single Acting" ? "Spring 0" : "Piston 90"})</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={torqueETO}
+                        onChange={(e) => setTorqueETO(e.target.value)}
+                        className={inputClass}
+                        placeholder="End to Open"
+                      />
+                      <span className="text-[10px] text-gray-500 mt-1 block">w/ FOS: <b>{etoWithFOS.toFixed(1)}</b></span>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                        BTC <span className="text-gray-400 font-normal">({failPosition === "Fail Open - Single Acting" ? "Piston 0" : "Spring 90"})</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={torqueBTC}
+                        onChange={(e) => setTorqueBTC(e.target.value)}
+                        className={inputClass}
+                        placeholder="Break to Close"
+                      />
+                      <span className="text-[10px] text-gray-500 mt-1 block">w/ FOS: <b>{btcWithFOS.toFixed(1)}</b></span>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                        ETC <span className="text-gray-400 font-normal">({failPosition === "Fail Open - Single Acting" ? "Piston 90" : "Spring 0"})</span>
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={torqueETC}
+                        onChange={(e) => setTorqueETC(e.target.value)}
+                        className={inputClass}
+                        placeholder="End to Close"
+                      />
+                      <span className="text-[10px] text-gray-500 mt-1 block">w/ FOS: <b>{etcWithFOS.toFixed(1)}</b></span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-xs font-bold text-gray-700 uppercase tracking-wide">Input Torque (Nm) W/O FOS</label>
+                    {actuatorType === "Single Acting (SA)" && (
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] font-semibold text-blue-600 hover:text-blue-700 select-none">
+                        <input
+                          type="checkbox"
+                          checked={useFourTorques}
+                          onChange={(e) => setUseFourTorques(e.target.checked)}
+                          className="w-3.5 h-3.5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        4 Torques
+                      </label>
+                    )}
+                  </div>
+                  <input type="number" step="any" value={inputTorqueWOFOS} onChange={(e) => setInputTorqueWOFOS(e.target.value)} className={inputClass} placeholder="0.00" />
+                </div>
+              )}
 
               <div>
                 <label className={labelClass}>Factor of Safety</label>
@@ -533,7 +830,12 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
 
               <div>
                 <label className={labelClass}>Input Torque (Nm) With FOS</label>
-                <input type="text" value={inputTorqueWithFOS.toFixed(1)} readOnly className={readOnlyClass} />
+                <input
+                  type="text"
+                  value={isFourTorqueMode ? `${inputTorqueWithFOS.toFixed(1)} (Max)` : inputTorqueWithFOS.toFixed(1)}
+                  readOnly
+                  className={readOnlyClass}
+                />
               </div>
 
               <div>
@@ -576,6 +878,35 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
                 <input type="number" min="0" step="any" value={discount} onChange={(e) => setDiscount(parseFloat(e.target.value) || 0)} className={inputClass} placeholder="0" />
               </div>
             </div>
+
+            {/* 10% TOLERANCE NOTIFICATION BANNER */}
+            {hasAlternative && alternativeMatch && standardMatch && (
+              <div className="mt-5 bg-gradient-to-r from-amber-50 to-emerald-50 border border-amber-200 p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-start sm:items-center gap-2.5">
+                  <div className="p-1.5 rounded-lg bg-amber-100 text-amber-700 shrink-0 mt-0.5 sm:mt-0">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <span className="font-semibold text-gray-900">
+                      Alternative Model Available:
+                    </span>{" "}
+                    <span className="text-gray-700">
+                      <strong>{alternativeMatch.model}</strong> ({matchResult.lowerTorque} Nm) is within <strong>{matchResult.diffPercentage}%</strong> of required torque ({inputTorqueWithFOS.toFixed(1)} Nm).
+                    </span>
+                    <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                      Selected: <strong>{effectiveMatch?.model}</strong> {effectiveMatch?.model === alternativeMatch.model ? "— Economical Option" : "— Standard Match"}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg shrink-0 shadow-sm transition-all text-xs"
+                >
+                  Compare & Choose
+                </button>
+              </div>
+            )}
 
             {/* Accessories */}
             <div className="mt-8 border border-gray-100 rounded-2xl p-5 bg-gray-50/50">
@@ -712,7 +1043,7 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
                 <RefreshCw className="w-4 h-4" /> Recalculate Outputs
               </button>
               <button onClick={addToQuotation} className="flex-[2] flex items-center justify-center gap-2 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 shadow-md shadow-blue-600/20 transition-all text-sm">
-                {editProduct ? <><CheckCircle2 className="w-5 h-5" /> Save Changes</> : <><Plus className="w-5 h-5" /> Add to Quotation</>}
+                {editProduct ? <><CheckCircle2 className="w-5 h-5" /> Save Changes</> : <><Plus className="w-5 h-5" /> Add to Selection</>}
               </button>
               {editProduct && (
                 <button onClick={onCancel} className="flex-none flex items-center justify-center bg-white border border-gray-300 text-gray-700 font-semibold py-3 px-3 rounded-xl hover:bg-gray-50 transition-all text-sm">
@@ -739,7 +1070,7 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
               {[
                 { label: "Product", val: outputProduct, setter: setOutputProduct },
                 { label: "Type", val: outputType, setter: setOutputType },
-                { label: "Model", val: outputModel, setter: setOutputModel },
+                { label: "Model", val: outputModel, setter: setOutputModel, isModel: true },
                 { label: "Material", val: outputMaterial, setter: setOutputMaterial },
                 { label: "Mounting Std", val: outputMountingStandard, setter: setOutputMountingStandard },
                 { label: "Drive Type", val: outputDriveType, setter: setOutputDriveType },
@@ -750,7 +1081,19 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
                 { label: "Spring QTY", val: outputSpringQty, setter: setOutputSpringQty },
               ].map((item, idx) => (
                 <div key={idx} className="flex flex-col">
-                  <label className="font-medium text-gray-600 text-xs mb-1">{item.label}</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-medium text-gray-600 text-xs">{item.label}</label>
+                    {item.isModel && hasAlternative && (
+                      <button
+                        type="button"
+                        onClick={() => setIsModalOpen(true)}
+                        className="text-[10px] text-indigo-600 hover:text-indigo-800 font-semibold underline flex items-center gap-0.5"
+                        title="Compare with 10% alternative"
+                      >
+                        <Sparkles className="w-3 h-3" /> Compare
+                      </button>
+                    )}
+                  </div>
                   <input type="text" value={item.val} onChange={(e) => item.setter(e.target.value)} className="bg-gray-50 border border-gray-200 p-2 rounded-lg text-gray-800 focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 outline-none transition-all" />
                 </div>
               ))}
@@ -810,6 +1153,166 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel }) {
           </div>
         </div>
       </div>
+
+      {/* 10% TOLERANCE MODEL COMPARISON MODAL */}
+      {isModalOpen && alternativeMatch && standardMatch && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            {/* Modal Header */}
+            {/* <div className="bg-gradient-to-r from-amber-500 via-indigo-600 to-indigo-700 p-6 text-white relative">
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="absolute right-4 top-4 p-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors"
+                title="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center">
+                  <Sparkles className="w-6 h-6 text-amber-200" />
+                </div>
+                <div>
+                  <h3 className="text-xl font-bold">Alternative Model Recommendation</h3>
+                  <p className="text-xs text-white/90 mt-0.5">
+                    Torque requirement is within 10% tolerance — review and pick your preferred model
+                  </p>
+                </div>
+              </div>
+            </div> */}
+
+            {/* Modal Body */}
+            <div className="p-6 space-y-6">
+              {/* Informative alert box */}
+               <button
+                type="button"
+                onClick={() => setIsModalOpen(false)}
+                className="absolute right-4 top-4 p-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors"
+                title="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-900 flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold block mb-0.5">
+                    Required Torque with FOS: {inputTorqueWithFOS.toFixed(1)} Nm (Base: {inputTorqueNum} Nm + {factorOfSafety} FOS)
+                  </span>
+                  The model <strong>{alternativeMatch.model}</strong> delivers <strong>{matchResult.lowerTorque} Nm</strong> at {airPressure} bar. It is only <strong>{matchResult.diffTorque} Nm ({matchResult.diffPercentage}%)</strong> below the target FOS torque, while still delivering <strong>{(((matchResult.lowerTorque - inputTorqueNum) / inputTorqueNum) * 100).toFixed(1)}%</strong> actual safety margin.
+                </div>
+              </div>
+
+              {/* Two models side-by-side */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Option 1: Economical Model */}
+                <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                  effectiveMatch?.model === alternativeMatch.model
+                    ? "border-emerald-500 bg-emerald-50/40 shadow-sm"
+                    : "border-emerald-200 bg-emerald-50/15 hover:border-emerald-400"
+                }`}>
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
+                        Cost-Effective Choice
+                      </span>
+                      {standardMatch.price_inr > alternativeMatch.price_inr && (
+                        <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md">
+                          Save ₹{(standardMatch.price_inr - alternativeMatch.price_inr).toLocaleString('en-IN')}
+                        </span>
+                      )}
+                    </div>
+                    <h4 className="text-xl font-bold text-gray-900">{alternativeMatch.model}</h4>
+                    <p className="text-xs text-gray-500 mt-0.5">Torque Output: <strong>{matchResult.lowerTorque} Nm</strong></p>
+
+                    <div className="mt-4 space-y-2 text-xs text-gray-600 border-t border-emerald-100 pt-3">
+                      <div className="flex justify-between">
+                        <span>Torque Deficit from FOS:</span>
+                        <span className="font-semibold text-amber-700">-{matchResult.diffTorque} Nm ({matchResult.diffPercentage}%)</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Actual Safety Margin:</span>
+                        <span className="font-semibold text-emerald-700">
+                          +{(((matchResult.lowerTorque - inputTorqueNum) / inputTorqueNum) * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-sm font-bold text-gray-900 pt-1.5 border-t border-emerald-100">
+                        <span>Unit Price:</span>
+                        <span className="text-emerald-700">₹ {alternativeMatch.price_inr?.toLocaleString('en-IN')}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedModelChoice(alternativeMatch);
+                      setIsModalOpen(false);
+                    }}
+                    className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
+                      effectiveMatch?.model === alternativeMatch.model
+                        ? "bg-emerald-700 text-white ring-2 ring-emerald-500 ring-offset-2"
+                        : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                    }`}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    {effectiveMatch?.model === alternativeMatch.model ? "Selected: " : "Choose "} {alternativeMatch.model}
+                  </button>
+                </div>
+
+                {/* Option 2: Standard Higher Match */}
+                <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                  effectiveMatch?.model === standardMatch.model
+                    ? "border-indigo-500 bg-indigo-50/40 shadow-sm"
+                    : "border-gray-200 bg-gray-50/40 hover:border-gray-300"
+                }`}>
+                  <div>
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider bg-gray-200 text-gray-700 px-2.5 py-0.5 rounded-full">
+                        Standard Higher Match
+                      </span>
+                    </div>
+                    <h4 className="text-xl font-bold text-gray-900">{standardMatch.model}</h4>
+                    <p className="text-xs text-gray-500 mt-0.5">Torque Output: <strong>{matchResult.standardTorque} Nm</strong></p>
+
+                    <div className="mt-4 space-y-2 text-xs text-gray-600 border-t border-gray-100 pt-3">
+                      <div className="flex justify-between">
+                        <span>Torque Surplus:</span>
+                        <span className="font-semibold text-emerald-700">+{(matchResult.standardTorque - inputTorqueWithFOS).toFixed(1)} Nm</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Actual Safety Margin:</span>
+                        <span className="font-semibold text-indigo-700">
+                          +{(((matchResult.standardTorque - inputTorqueNum) / inputTorqueNum) * 100).toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="flex justify-between text-sm font-bold text-gray-900 pt-1.5 border-t border-gray-100">
+                        <span>Unit Price:</span>
+                        <span className="text-gray-900">₹ {standardMatch.price_inr?.toLocaleString('en-IN')}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedModelChoice(standardMatch);
+                      setIsModalOpen(false);
+                    }}
+                    className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
+                      effectiveMatch?.model === standardMatch.model
+                        ? "bg-slate-900 text-white ring-2 ring-slate-700 ring-offset-2"
+                        : "bg-gray-800 hover:bg-gray-900 text-white"
+                    }`}
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    {effectiveMatch?.model === standardMatch.model ? "Selected: " : "Choose "} {standardMatch.model}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

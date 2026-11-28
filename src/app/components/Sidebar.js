@@ -34,7 +34,7 @@ export default function Sidebar({ onClose }) {
     { name: "Sales Orders", href: "/dashboard/sales-orders", icon: ClipboardList},
     { name: "Invoices", href: "/dashboard/invoices", icon: FileText},
     { name: "Customers", href: "/dashboard/customers", icon: Users, requiresAny: [PERMISSIONS.CUSTOMER.VIEW] },
-    { name: "Custom Quote", href: "/dashboard/custom", icon:FilePlus, requiresAny: [PERMISSIONS.CUSTOM_QUOTE.VIEW] },
+    { name: "Selection", href: "/dashboard/selection", icon: FilePlus, requiresAny: [PERMISSIONS.SELECTION.VIEW, PERMISSIONS.CUSTOM_QUOTE.VIEW] },
     { name: "Items", href: "/dashboard/items", icon: ListPlus, requiresAny: [PERMISSIONS.PRODUCT.VIEW] },
     { name: "Users", href: "/dashboard/users", icon: UserCircle, requiresAny: [PERMISSIONS.USER.VIEW] },
     { name: "Roles", href: "/dashboard/roles", icon: ShieldAlert, requiresAny: [PERMISSIONS.ROLE.MANAGE] },
