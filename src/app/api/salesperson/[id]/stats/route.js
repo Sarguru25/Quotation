@@ -1,20 +1,13 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
-import Visit from '@/models/Visit';
 import Quotation from '@/models/Quotation';
-import Customer from '@/models/Customer';
 
 export async function GET(request, { params }) {
   try {
-    const { id } = await params;
     await dbConnect();
 
-    // Stats for salesperson
-    const totalVisits = await Visit.countDocuments({ salesPersonId: id });
-    const visits = await Visit.find({ salesPersonId: id }).lean();
-    
-    const uniqueCustomerIds = [...new Set(visits.map(v => v.customerId))];
-    const activeCustomers = uniqueCustomerIds.length;
+    const totalVisits = 0;
+    const activeCustomers = 0;
 
     // We can't directly filter quotations by salespersonId if they don't have it, but the model has salesperson_name. 
     // Assuming we could match some other way, we'll return generic stats or use salesperson_name if we fetch User first.

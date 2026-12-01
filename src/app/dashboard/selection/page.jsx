@@ -413,8 +413,8 @@ function SelectionListContent() {
                             </>
                           )}
 
-                          {/* Edit (if Draft or Admin/Manager) */}
-                          {(isDraft || isAdmin) && canEdit && (
+                          {/* Edit (only when not Approved) */}
+                          {!isApproved && (isDraft || isAdmin) && canEdit && (
                             <button
                               type="button"
                               onClick={() => router.push(`/dashboard/selection/new?edit=${sel._id}`)}

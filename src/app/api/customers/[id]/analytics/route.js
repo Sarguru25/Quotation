@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import dbConnect from '@/lib/db';
-import Visit from '@/models/Visit';
 import Quotation from '@/models/Quotation';
 import Customer from '@/models/Customer';
 
@@ -21,13 +20,6 @@ export async function GET(request, { params }) {
     }
     
     const realZohoId = customer.zoho_customer_id;
-    const mongoId = customer._id.toString();
-    const searchIds = [id, mongoId, realZohoId].filter(Boolean);
-    
-    // Aggregate visits
-    const totalVisits = await Visit.countDocuments({ customerId: { $in: searchIds } });
-    const lastVisitObj = await Visit.findOne({ customerId: { $in: searchIds } }).sort({ visitDate: -1 }).select('visitDate').lean();
-    const lastVisit = lastVisitObj ? lastVisitObj.visitDate : null;
 
     // Aggregate quotations
     const quotations = await Quotation.find({ customer_id: realZohoId }).lean();
@@ -36,24 +28,7 @@ export async function GET(request, { params }) {
     const pendingQuotations = quotations.filter(q => ['draft', 'sent'].includes(q.status)).length;
     const rejectedQuotations = quotations.filter(q => q.status === 'declined').length;
     
-    // Recent Activities (combining visits and quotations)
-    const recentVisits = await Visit.find({ customerId: { $in: searchIds } })
-      .sort({ visitDate: -1 })
-      .limit(5)
-      .lean();
-      
     let activities = [];
-    
-    recentVisits.forEach(v => {
-      activities.push({
-        type: 'visit',
-        date: v.visitDate,
-        title: `Visit ${v.visitType}`,
-        description: `Visit by ${v.salesPersonName || 'Salesperson'}`,
-        status: v.status,
-        data: v
-      });
-    });
     
     quotations.sort((a, b) => new Date(b.date || b.createdAt) - new Date(a.date || a.createdAt)).slice(0, 5).forEach(q => {
       activities.push({
@@ -72,12 +47,10 @@ export async function GET(request, { params }) {
     const lastQuotation = quotations.length > 0 ? quotations.sort((a, b) => new Date(b.date || b.createdAt) - new Date(a.date || a.createdAt))[0].date : null;
 
     return NextResponse.json({
-      totalVisits,
       totalQuotations,
       acceptedQuotations,
       pendingQuotations,
       rejectedQuotations,
-      lastVisit,
       lastQuotation,
       recentActivities
     });

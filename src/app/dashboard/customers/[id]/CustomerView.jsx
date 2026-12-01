@@ -27,7 +27,7 @@ export default function CustomerView({ customer, customerId }) {
     fetchAnalytics();
   }, [customerId]);
 
-  const tabs = ['Overview', 'Visits', 'Quotations', 'Activity'];
+  const tabs = ['Overview', 'Quotations', 'Activity'];
 
   return (
     <div className="bg-gray-50/50 min-h-screen p-8 w-full max-w-7xl mx-auto font-sans text-gray-900 pb-20">
@@ -57,9 +57,6 @@ export default function CustomerView({ customer, customerId }) {
         </div>
         
         <div className="flex gap-3">
-          <Link href={`/dashboard/visits/new?customerId=${customerId}`} className="flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg font-medium shadow-sm transition-all hover:shadow">
-            <Plus size={16} /> Create Visit
-          </Link>
           <Link href={`/dashboard/quotations?new=true&customerId=${customerId}`} className="flex items-center gap-2 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 px-4 py-2 rounded-lg font-medium shadow-sm transition-all">
             <FileSignature size={16} /> New Quote
           </Link>
@@ -70,11 +67,7 @@ export default function CustomerView({ customer, customerId }) {
       </div>
 
       {/* ANALYTICS CARDS */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">
-        <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col justify-center">
-          <div className="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1 flex items-center gap-1.5"><Briefcase size={12}/> Total Visits</div>
-          <div className="text-2xl font-bold text-gray-900">{loading ? '-' : analytics?.totalVisits || 0}</div>
-        </div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col justify-center">
           <div className="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1 flex items-center gap-1.5"><FileSignature size={12}/> Total Quotes</div>
           <div className="text-2xl font-bold text-gray-900">{loading ? '-' : analytics?.totalQuotations || 0}</div>
@@ -86,10 +79,6 @@ export default function CustomerView({ customer, customerId }) {
         <div className="bg-yellow-50 p-4 rounded-xl shadow-sm border border-yellow-100 flex flex-col justify-center">
           <div className="text-yellow-700 text-xs font-semibold uppercase tracking-wider mb-1 flex items-center gap-1.5"><Clock size={12}/> Pending</div>
           <div className="text-2xl font-bold text-yellow-800">{loading ? '-' : analytics?.pendingQuotations || 0}</div>
-        </div>
-        <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col justify-center">
-          <div className="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1 flex items-center gap-1.5"><Calendar size={12}/> Last Visit</div>
-          <div className="text-sm font-bold text-gray-900 mt-1">{loading ? '-' : (analytics?.lastVisit ? new Date(analytics.lastVisit).toLocaleDateString('en-GB') : 'Never')}</div>
         </div>
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-100 flex flex-col justify-center">
           <div className="text-gray-500 text-xs font-semibold uppercase tracking-wider mb-1 flex items-center gap-1.5"><Activity size={12}/> Last Activity</div>
@@ -163,64 +152,6 @@ export default function CustomerView({ customer, customerId }) {
                 </div>
               </div>
             </div>
-          </div>
-        )}
-
-        {activeTab === 'Visits' && (
-          <div>
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-lg font-semibold text-gray-900">Visit History</h3>
-              <Link href={`/dashboard/visits/new?customerId=${customerId}`} className="text-sm text-blue-600 font-medium hover:underline flex items-center gap-1">
-                <Plus size={16}/> Add Visit
-              </Link>
-            </div>
-            
-            {loading ? (
-              <div className="flex justify-center p-8"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div></div>
-            ) : analytics?.recentActivities?.filter(a => a.type === 'visit').length > 0 ? (
-              <div className="space-y-4">
-                {analytics.recentActivities.filter(a => a.type === 'visit').map((visit, idx) => (
-                  <div key={idx} className="flex gap-4 p-4 rounded-xl border border-gray-100 hover:shadow-md transition-shadow bg-gray-50/50">
-                    <div className="w-12 h-12 bg-blue-100 text-blue-600 rounded-full flex items-center justify-center shrink-0">
-                      <Briefcase size={20} />
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex justify-between items-start">
-                        <div>
-                          <h4 className="font-semibold text-gray-900">{visit.title}</h4>
-                          <p className="text-sm text-gray-500 mt-1">{visit.description}</p>
-                          {visit.data.location?.address && (
-                            <p className="text-xs text-gray-400 mt-1 flex items-center gap-1"><MapPin size={12}/> {visit.data.location.address}</p>
-                          )}
-                        </div>
-                        <div className="flex flex-col items-end">
-                          <span className="text-sm font-medium text-gray-900">{new Date(visit.date).toLocaleDateString('en-GB')}</span>
-                          <span className={`text-xs font-medium px-2 py-0.5 rounded-full mt-2 ${visit.status === 'Completed' ? 'bg-green-100 text-green-700' : 'bg-yellow-100 text-yellow-700'}`}>
-                            {visit.status}
-                          </span>
-                        </div>
-                      </div>
-                      {visit.data.reportDetails && (
-                        <div className="mt-3 p-3 bg-white rounded border border-gray-100 text-sm text-gray-600">
-                          {visit.data.reportDetails}
-                        </div>
-                      )}
-                      <div className="mt-3 flex justify-end">
-                        <Link href={`/dashboard/visits/${visit.data._id}/edit`} className="text-xs font-medium text-blue-600 hover:underline">Edit Details</Link>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-                <div className="text-center pt-4">
-                  <Link href="/dashboard/visits" className="text-sm font-medium text-blue-600 hover:underline">View All Visits in Module <ArrowRight size={14} className="inline"/></Link>
-                </div>
-              </div>
-            ) : (
-              <div className="text-center py-12 text-gray-500">
-                <Briefcase size={48} className="mx-auto text-gray-300 mb-3" />
-                <p>No visits recorded yet.</p>
-              </div>
-            )}
           </div>
         )}
 

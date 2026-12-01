@@ -290,8 +290,8 @@ export default function SelectionDetailPage({ params }) {
             </button>
           )}
 
-          {/* Edit Button */}
-          {(isDraft || isAdmin) && canEdit && (
+          {/* Edit Button (hidden when Approved) */}
+          {!isApproved && (isDraft || isAdmin) && canEdit && (
             <Link
               href={`/dashboard/selection/new?edit=${selection._id}`}
               className="px-4 py-2 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 rounded-xl text-sm font-semibold transition-all shadow-sm flex items-center gap-1.5"

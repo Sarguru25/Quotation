@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { Plus, RefreshCw, Trash2, Edit2, Settings, Archive, ChevronDown, CheckCircle2, Zap, PackagePlus, FileText } from "lucide-react";
+import { Plus, RefreshCw, Trash2, Edit2, Settings, Archive, ChevronDown, CheckCircle2, Zap, PackagePlus, FileText, Sparkles, X, AlertCircle } from "lucide-react";
 import { useRouter } from "next/navigation";
 // Database data will be fetched inside the component
 
@@ -169,21 +169,89 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
     if (!mountingBaseOptions.includes(mountingBase)) setMountingBase(mountingBaseOptions[0] || "");
   }, [actuator, frequencyOptions, frequency, temperatureOptions, manualOperationOptions, torqueSwitchOptions, mountingBaseOptions, temperature, manualOperation, torqueSwitch, mountingBase]);
 
-  // ACTUATOR MATCHING
-  const matchedProduct = useMemo(() => {
-    let products = [...operationData];
+  // ACTUATOR MATCHING & 10% ALTERNATIVE LOGIC
+  const [selectedModelChoice, setSelectedModelChoice] = useState(null);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [confirmingLowModel, setConfirmingLowModel] = useState(false);
+  const [lastPromptedKey, setLastPromptedKey] = useState("");
 
-    products.sort((a, b) => Number(a.torque_nm) - Number(b.torque_nm));
+  const matchResult = useMemo(() => {
+    const products = [...operationData].sort((a, b) => {
+      const torqueDiff = Number(a.torque_nm) - Number(b.torque_nm);
+      if (torqueDiff !== 0) return torqueDiff;
+      return Number(a.list_price_inr || 0) - Number(b.list_price_inr || 0);
+    });
 
-    if (torque) {
-      const targetTorque = Number(torque);
-      const matched = products.find((item) => Number(item.torque_nm) >= targetTorque);
-      if (matched) return matched;
-      return products.length > 0 ? products[products.length - 1] : null;
+    if (products.length === 0) {
+      return { standardMatch: null, alternativeMatch: null, diffPercentage: 0, diffTorque: 0, lowerTorque: 0, standardTorque: 0 };
     }
 
-    return products.length > 0 ? products[0] : null;
+    const targetTorque = Number(torque) || 0;
+    if (!torque || targetTorque <= 0) {
+      return {
+        standardMatch: products[0],
+        alternativeMatch: null,
+        diffPercentage: 0,
+        diffTorque: 0,
+        lowerTorque: 0,
+        standardTorque: Number(products[0].torque_nm || 0),
+      };
+    }
+
+    const matchIndex = products.findIndex((item) => Number(item.torque_nm) >= targetTorque);
+    const standardMatch = matchIndex !== -1 ? products[matchIndex] : products[products.length - 1];
+
+    let alternativeMatch = null;
+    let diffPercentage = 0;
+    let diffTorque = 0;
+    let lowerTorque = 0;
+
+    if (matchIndex > 0) {
+      const candidate = products[matchIndex - 1];
+      lowerTorque = Number(candidate.torque_nm || 0);
+      if (lowerTorque > 0 && targetTorque > lowerTorque) {
+        diffTorque = targetTorque - lowerTorque;
+        diffPercentage = (diffTorque / lowerTorque) * 100;
+        if (
+          diffPercentage <= 10 &&
+          (Number(candidate.list_price_inr || 0) <= Number(standardMatch.list_price_inr || 0))
+        ) {
+          alternativeMatch = candidate;
+        }
+      }
+    }
+
+    return {
+      standardMatch,
+      alternativeMatch,
+      diffPercentage: Number(diffPercentage.toFixed(2)),
+      diffTorque: Number(diffTorque.toFixed(1)),
+      lowerTorque,
+      standardTorque: Number(standardMatch?.torque_nm || 0),
+    };
   }, [operationData, torque]);
+
+  const standardMatch = matchResult.standardMatch;
+  const alternativeMatch = matchResult.alternativeMatch;
+  const hasAlternative = Boolean(alternativeMatch);
+
+  const currentTorqueKey = `${actuator}_${operatingType}_${Number(torque) || 0}_${alternativeMatch?.model || 'none'}`;
+
+  useEffect(() => {
+    if (lastPromptedKey !== currentTorqueKey) {
+      setConfirmingLowModel(false);
+      setLastPromptedKey(currentTorqueKey);
+      setSelectedModelChoice(null);
+    }
+  }, [currentTorqueKey, lastPromptedKey]);
+
+  const matchedProduct = selectedModelChoice || standardMatch;
+  const isUsingAlternativeModel = Boolean(
+    hasAlternative &&
+    alternativeMatch &&
+    matchedProduct &&
+    matchedProduct.model === alternativeMatch.model
+  );
 
   // ========== RECALCULATE FUNCTION ==========
   const recalculateOutputs = useCallback(() => {
@@ -465,6 +533,35 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
               </div>
             </div>
 
+            {/* 10% TOLERANCE NOTIFICATION BANNER */}
+            {hasAlternative && alternativeMatch && standardMatch && (
+              <div className="mt-5 bg-gradient-to-r from-amber-50 to-emerald-50 border border-amber-200 p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-start sm:items-center gap-2.5">
+                  <div className="p-1.5 rounded-lg bg-amber-100 text-amber-700 shrink-0 mt-0.5 sm:mt-0">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <span className="font-semibold text-gray-900">
+                      Alternative Model Available:
+                    </span>{" "}
+                    <span className="text-gray-700">
+                      <strong>{alternativeMatch.model}</strong> ({matchResult.lowerTorque} Nm) is within <strong>{matchResult.diffPercentage}%</strong> of required torque ({torque} Nm).
+                    </span>
+                    <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                      Selected: <strong>{matchedProduct?.model}</strong> {isUsingAlternativeModel ? "— Lower Torque Option" : "— Standard Match"}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => { setConfirmingLowModel(false); setIsModalOpen(true); }}
+                  className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg shrink-0 shadow-sm transition-all text-xs"
+                >
+                  Compare & Choose
+                </button>
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-3 mt-8">
               <button onClick={recalculateOutputs} className="flex-1 flex items-center justify-center gap-2 bg-gray-100 text-gray-700 font-semibold py-3 px-3 rounded-xl hover:bg-gray-200 transition-all text-sm">
                 <RefreshCw className="w-4 h-4" /> Recalculate Outputs
@@ -489,18 +586,36 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
               <h2 className="text-xl font-bold text-gray-800">Selection Output</h2>
             </div>
             
-            <p className="text-xs text-amber-600 bg-amber-50 p-3 rounded-lg mb-6 border border-amber-100 font-medium">
-              * You can manually edit any output field. Click <b>"Recalculate Outputs"</b> to restore formula-based values.
-            </p>
+            {isUsingAlternativeModel && (
+              <div className="text-xs text-amber-800 bg-amber-50 p-3.5 rounded-xl mb-6 border border-amber-200 font-medium flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold block">Lower-Torque Model Selected</span>
+                  You have selected <strong>{matchedProduct?.model}</strong>, which is <strong>-{matchResult.diffTorque} Nm (-{matchResult.diffPercentage}%)</strong> below the required torque.
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-sm">
               {[
                 { label: "Product", val: outputProduct, setter: setOutputProduct },
-                { label: "Model", val: outputModel, setter: setOutputModel },
+                { label: "Model", val: outputModel, setter: setOutputModel, isModel: true },
                 { label: "Voltage", val: outputVoltage, setter: setOutputVoltage },
               ].map((item, idx) => (
                 <div key={idx} className="flex flex-col">
-                  <label className="font-medium text-gray-600 text-xs mb-1">{item.label}</label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="font-medium text-gray-600 text-xs">{item.label}</label>
+                    {item.isModel && hasAlternative && (
+                      <button
+                        type="button"
+                        onClick={() => { setConfirmingLowModel(false); setIsModalOpen(true); }}
+                        className="text-[10px] text-indigo-600 hover:text-indigo-800 font-semibold underline flex items-center gap-0.5"
+                        title="Compare with 10% alternative"
+                      >
+                        <Sparkles className="w-3 h-3" /> Compare
+                      </button>
+                    )}
+                  </div>
                   <input type="text" value={item.val} onChange={(e) => item.setter(e.target.value)} className="bg-gray-50 border border-gray-200 p-2 rounded-lg text-gray-800 focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 outline-none transition-all" />
                 </div>
               ))}
@@ -538,6 +653,184 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
           </div>
         </div>
       </div>
+
+      {/* 10% TOLERANCE MODEL COMPARISON MODAL */}
+      {isModalOpen && alternativeMatch && standardMatch && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
+            {/* Modal Header */}
+            <div className="bg-gradient-to-r from-amber-500 via-indigo-600 to-indigo-700 p-5 text-white relative">
+              <button
+                type="button"
+                onClick={() => { setIsModalOpen(false); setConfirmingLowModel(false); }}
+                className="absolute right-4 top-4 p-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors"
+                title="Close"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center">
+                  <Sparkles className="w-6 h-6 text-amber-200" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold">Model Comparison (Within 10% Tolerance)</h3>
+                  <p className="text-xs text-white/90 mt-0.5">
+                    Compare both electric actuator options and select your preferred model
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 space-y-5">
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-900 flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold block mb-0.5">
+                    Required Torque: {torque} Nm ({actuator} — {operatingType})
+                  </span>
+                  <strong>{alternativeMatch.model}</strong> delivers <strong>{matchResult.lowerTorque} Nm</strong>, which is within <strong>{matchResult.diffPercentage}%</strong> (<strong>-{matchResult.diffTorque} Nm</strong>) of your required torque.
+                </div>
+              </div>
+
+              {confirmingLowModel ? (
+                <div className="bg-amber-50/70 border-2 border-amber-300 rounded-2xl p-5 space-y-4">
+                  <div className="flex items-start gap-3">
+                    <AlertCircle className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <h4 className="text-base font-bold text-gray-900">
+                        Confirm Lower-Torque Model Selection
+                      </h4>
+                      <p className="text-sm text-gray-700 mt-1">
+                        Is it okay to choose <strong>{alternativeMatch.model}</strong> with a torque difference of{" "}
+                        <strong className="text-amber-700">-{matchResult.diffTorque} Nm (-{matchResult.diffPercentage}%)</strong> below the required torque?
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-col sm:flex-row justify-end gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingLowModel(false)}
+                      className="px-4 py-2.5 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-bold transition-all"
+                    >
+                      Go Back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedModelChoice(alternativeMatch);
+                        setConfirmingLowModel(false);
+                        setIsModalOpen(false);
+                      }}
+                      className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      Yes, Confirm {alternativeMatch.model}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Option 1: Lower Model */}
+                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                    isUsingAlternativeModel
+                      ? "border-emerald-500 bg-emerald-50/40 shadow-sm"
+                      : "border-emerald-200 bg-emerald-50/15 hover:border-emerald-400"
+                  }`}>
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
+                          Lower Torque Option
+                        </span>
+                        {(standardMatch.list_price_inr || 0) > (alternativeMatch.list_price_inr || 0) && (
+                          <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md">
+                            Save ₹{((standardMatch.list_price_inr || 0) - (alternativeMatch.list_price_inr || 0)).toLocaleString('en-IN')}
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="text-xl font-bold text-gray-900">{alternativeMatch.model}</h4>
+                      <div className="mt-3 space-y-1.5 text-xs text-gray-600 border-t border-emerald-100 pt-3">
+                        <div className="flex justify-between">
+                          <span>Torque Output:</span>
+                          <span className="font-semibold text-gray-800">{matchResult.lowerTorque} Nm</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Torque Deficit:</span>
+                          <span className="font-semibold text-amber-700">-{matchResult.diffTorque} Nm ({matchResult.diffPercentage}%)</span>
+                        </div>
+                        <div className="flex justify-between text-sm font-bold text-gray-900 pt-1.5 border-t border-emerald-100">
+                          <span>Unit Price:</span>
+                          <span className="text-emerald-700">₹ {(alternativeMatch.list_price_inr || 0).toLocaleString('en-IN')}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingLowModel(true)}
+                      className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
+                        isUsingAlternativeModel
+                          ? "bg-emerald-700 text-white ring-2 ring-emerald-500 ring-offset-2"
+                          : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                      }`}
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      {isUsingAlternativeModel ? "Selected: " : "Choose "} {alternativeMatch.model}
+                    </button>
+                  </div>
+
+                  {/* Option 2: Standard Match */}
+                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                    !isUsingAlternativeModel
+                      ? "border-indigo-500 bg-indigo-50/40 shadow-sm"
+                      : "border-gray-200 bg-gray-50/40 hover:border-gray-300"
+                  }`}>
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider bg-gray-200 text-gray-700 px-2.5 py-0.5 rounded-full">
+                          Standard Higher Match
+                        </span>
+                      </div>
+                      <h4 className="text-xl font-bold text-gray-900">{standardMatch.model}</h4>
+                      <div className="mt-3 space-y-1.5 text-xs text-gray-600 border-t border-gray-100 pt-3">
+                        <div className="flex justify-between">
+                          <span>Torque Output:</span>
+                          <span className="font-semibold text-gray-800">{matchResult.standardTorque} Nm</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Torque Surplus:</span>
+                          <span className="font-semibold text-emerald-700">+{(matchResult.standardTorque - (Number(torque) || 0)).toFixed(1)} Nm</span>
+                        </div>
+                        <div className="flex justify-between text-sm font-bold text-gray-900 pt-1.5 border-t border-gray-100">
+                          <span>Unit Price:</span>
+                          <span className="text-gray-900">₹ {(standardMatch.list_price_inr || 0).toLocaleString('en-IN')}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedModelChoice(standardMatch);
+                        setConfirmingLowModel(false);
+                        setIsModalOpen(false);
+                      }}
+                      className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
+                        !isUsingAlternativeModel
+                          ? "bg-slate-900 text-white ring-2 ring-slate-700 ring-offset-2"
+                          : "bg-gray-800 hover:bg-gray-900 text-white"
+                      }`}
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      {!isUsingAlternativeModel ? "Selected: " : "Choose "} {standardMatch.model}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

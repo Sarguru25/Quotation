@@ -16,7 +16,6 @@ import {
   FilePlus,
   ReceiptIndianRupee,
   X,
-  HatGlasses,
   Database
 } from "lucide-react";
 import { PERMISSIONS, hasPermission } from "@/lib/rbac/permissions";
@@ -41,7 +40,6 @@ export default function Sidebar({ onClose }) {
     // { name: "Data Sync", href: "/dashboard/sync", icon: Database, requiresAny: [PERMISSIONS.ROLE.MANAGE] },
     { name: "Data Sync", href: "/dashboard/sync", icon: Database },
     { name: "Price Data", href: "/dashboard/priceData", icon: ReceiptIndianRupee, requiresAny: [PERMISSIONS.PRICE_DATA.VIEW] },
-    { name: "Visits", href: "/dashboard/visits", icon: HatGlasses, requiresAny: [PERMISSIONS.VISIT.VIEW] },
   ];
 
   // Filter links based on permissions

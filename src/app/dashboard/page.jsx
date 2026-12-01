@@ -9,7 +9,6 @@ export default function DashboardPage() {
   const { data: session } = useSession();
 
   const [quotes, setQuotes] = useState([]);
-  const [visits, setVisits] = useState([]);
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState({
     totalSO: 0,
@@ -30,25 +29,21 @@ export default function DashboardPage() {
     try {
       setLoading(true);
 
-      const [quotesRes, visitsRes, soRes, invRes] = await Promise.all([
+      const [quotesRes, soRes, invRes] = await Promise.all([
         fetch("/api/zoho/quotes?limit=40", { cache: "no-store" }),
-        fetch("/api/visits?limit=40", { cache: "no-store" }),
         fetch("/api/sales-orders", { cache: "no-store" }),
         fetch("/api/invoices", { cache: "no-store" })
       ]);
 
       const quotesData = await quotesRes.json();
-      const visitsData = await visitsRes.json();
       const soData = await soRes.json();
       const invData = await invRes.json();
 
       const quotesArray = Array.isArray(quotesData) ? quotesData : [];
-      const visitsArray = visitsData.visits || [];
       const soArray = soData.data || [];
       const invArray = invData.data || [];
 
       setQuotes(quotesArray);
-      setVisits(visitsArray);
 
       const totalInvRev = invArray.reduce((acc, i) => acc + (i.total || 0), 0);
       const totalOutstanding = invArray.reduce((acc, i) => acc + (i.balance || 0), 0);
@@ -72,7 +67,6 @@ export default function DashboardPage() {
     } catch (err) {
       console.error("Frontend Error:", err);
       setQuotes([]);
-      setVisits([]);
     } finally {
       setLoading(false);
     }
@@ -102,7 +96,7 @@ export default function DashboardPage() {
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6 mb-8">
           {[1,2,3,4,5,6,7,8,9,10].map(i => <div key={i} className="h-32 bg-gray-200 rounded-2xl animate-pulse"></div>)}
         </div>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+        <div className="grid grid-cols-1 gap-8">
           <div className="h-96 bg-gray-200 rounded-2xl animate-pulse"></div>
           <div className="h-96 bg-gray-200 rounded-2xl animate-pulse"></div>
         </div>
@@ -143,7 +137,7 @@ export default function DashboardPage() {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+      <div className="grid grid-cols-1 gap-8">
         
         <div className="bg-white rounded-2xl shadow-sm border border-gray-100 flex flex-col">
           <div className="px-6 py-5 border-b border-gray-100 flex justify-between items-center bg-gray-50/50 rounded-t-2xl">
@@ -203,72 +197,6 @@ export default function DashboardPage() {
           </div>
           <div className="p-4 border-t border-gray-100 bg-gray-50/50 rounded-b-2xl text-center">
             <Link href="/dashboard/quotations" className="text-sm font-medium text-blue-600 hover:text-blue-700">View All Quotations &rarr;</Link>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 flex flex-col">
-          <div className="px-6 py-5 border-b border-gray-100 flex justify-between items-center bg-gray-50/50 rounded-t-2xl">
-            <h2 className="text-lg font-semibold text-gray-900">Recent Visits</h2>
-            <Link
-              href="/dashboard/visits/new"
-              className="btn-press flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl text-sm font-medium shadow-sm shadow-indigo-200 transition-colors"
-            >
-              <Plus size={16} />
-              Log Visit
-            </Link>
-          </div>
-
-          <div className="flex-1 overflow-x-auto">
-            <table className="min-w-full text-sm">
-              <thead className="bg-white text-xs uppercase text-gray-500 font-semibold border-b border-gray-100">
-                <tr>
-                  <th className="px-6 py-3.5 text-left">Date & Rep</th>
-                  <th className="px-6 py-3.5 text-left">Customer</th>
-                  <th className="px-6 py-3.5 text-center">Type</th>
-                  <th className="px-6 py-3.5 text-center">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-50">
-                {visits.length > 0 ? (
-                  visits.slice(0, 10).map((v) => (
-                    <tr key={v._id} className="hover:bg-purple-50/50 transition-colors">
-                      <td className="px-6 py-4">
-                        <div className="font-medium text-gray-900">{formatDate(v.visitDate)}</div>
-                        <div className="text-xs text-gray-500 mt-0.5">{v.salesPersonName}</div>
-                      </td>
-                      <td className="px-6 py-4">
-                        <div className="font-medium text-gray-800 line-clamp-1">{v.customerName}</div>
-                      </td>
-                      <td className="px-6 py-4 text-center">
-                        <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium ${
-                            v.visitType === "Meeting" ? "bg-blue-100 text-blue-700" :
-                            v.visitType === "Site Visit" ? "bg-purple-100 text-purple-700" :
-                            "bg-orange-100 text-orange-700"
-                          }`}
-                        >
-                          {v.visitType}
-                        </span>
-                      </td>
-                      <td className="px-6 py-4 text-center">
-                        <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium ${
-                            v.status === "Completed" ? "bg-green-100 text-green-700" : "bg-yellow-100 text-yellow-700"
-                          }`}
-                        >
-                          {v.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan="4" className="text-center py-12 text-gray-400">No visits logged recently</td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <div className="p-4 border-t border-gray-100 bg-gray-50/50 rounded-b-2xl text-center">
-            <Link href="/dashboard/visits" className="text-sm font-medium text-blue-600 hover:text-blue-700">View All Visits &rarr;</Link>
           </div>
         </div>
 

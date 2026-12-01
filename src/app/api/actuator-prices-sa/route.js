@@ -5,7 +5,7 @@ import { NextResponse } from "next/server";
 export async function GET() {
   try {
     await dbConnect();
-    const prices = await ActuatorPriceSA.find({}).sort({ createdAt: -1 });
+    const prices = await ActuatorPriceSA.find({}).sort({ createdAt: 1, _id: 1 });
     return NextResponse.json({ success: true, data: prices });
   } catch (error) {
     return NextResponse.json({ success: false, error: error.message }, { status: 400 });

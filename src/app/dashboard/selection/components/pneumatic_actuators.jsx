@@ -125,16 +125,22 @@ const getSingleActingMatchWithAlternative = (
 
   let standardMatch = null;
   if (valid.length > 0) {
-    // Prefer even spring_qty
-    const evenSpringMatches = valid.filter((item) => item.spring_qty % 2 === 0);
-    const finalPool = evenSpringMatches.length > 0 ? evenSpringMatches : valid;
-
-    // Sort by closest match (smallest air_pressure_bar.start, then price)
+    // Search in ascending order: lowest price / smallest model first, then lowest spring_qty (5, 6, 7, ...)
+    const finalPool = [...valid];
     finalPool.sort((a, b) => {
+      const priceDiff = (a.price_inr || 0) - (b.price_inr || 0);
+      if (priceDiff !== 0) return priceDiff;
+
+      const aModelNum = parseInt((a.model || "").match(/\d+/)?.[0] || "0", 10);
+      const bModelNum = parseInt((b.model || "").match(/\d+/)?.[0] || "0", 10);
+      if (aModelNum !== bModelNum) return aModelNum - bModelNum;
+
+      const springDiff = (a.spring_qty || 0) - (b.spring_qty || 0);
+      if (springDiff !== 0) return springDiff;
+
       const aStart = a.air_pressure_bar?.[pressureKey]?.start || 0;
       const bStart = b.air_pressure_bar?.[pressureKey]?.start || 0;
-      if (aStart !== bStart) return aStart - bStart;
-      return (a.price_inr || 0) - (b.price_inr || 0);
+      return aStart - bStart;
     });
 
     standardMatch = finalPool[0];
@@ -144,11 +150,24 @@ const getSingleActingMatchWithAlternative = (
   let diffPercentage = 0;
   let diffTorque = 0;
   let lowerTorque = 0;
+  let altPairs = null;
 
   if (hasRequired) {
     // Find candidates that don't satisfy all >= conditions, but every deficit is <= 10%
+    // Must not be more expensive than standardMatch
     const candidates = (saData || [])
       .map((item) => {
+        if (standardMatch && (item.price_inr || 0) > (standardMatch.price_inr || 0)) {
+          return null;
+        }
+        if (
+          standardMatch &&
+          item.model === standardMatch.model &&
+          item.spring_qty === standardMatch.spring_qty
+        ) {
+          return null;
+        }
+
         const pairs = getSingleActingTorquePairs(item, pressureKey, failPosition, isFourTorqueMode, torques);
         if (!pairs) return null;
 
@@ -177,6 +196,7 @@ const getSingleActingMatchWithAlternative = (
           const minActual = Math.min(...activePairs.map((p) => p.actual));
           return {
             item,
+            pairs,
             maxDeficitPct,
             maxDeficitNm,
             minActual,
@@ -187,26 +207,27 @@ const getSingleActingMatchWithAlternative = (
       .filter(Boolean);
 
     if (candidates.length > 0) {
-      // Prefer even spring_qty if available
-      const evenCandidates = candidates.filter((c) => c.item.spring_qty % 2 === 0);
-      const pool = evenCandidates.length > 0 ? evenCandidates : candidates;
+      // Sort in ascending order of price, then smallest deficit percentage, then spring_qty
+      candidates.sort((a, b) => {
+        const priceDiff = (a.item.price_inr || 0) - (b.item.price_inr || 0);
+        if (priceDiff !== 0) return priceDiff;
+        if (a.maxDeficitPct !== b.maxDeficitPct) return a.maxDeficitPct - b.maxDeficitPct;
+        return (a.item.spring_qty || 0) - (b.item.spring_qty || 0);
+      });
 
-      // Sort by smallest deficit percentage (closest to meeting the requirement)
-      pool.sort((a, b) => a.maxDeficitPct - b.maxDeficitPct);
-
-      const best = pool[0];
-      if (!standardMatch || best.item.model !== standardMatch.model) {
-        alternativeMatch = best.item;
-        diffPercentage = best.maxDeficitPct;
-        diffTorque = best.maxDeficitNm;
-        lowerTorque = best.minActual;
-      }
+      const best = candidates[0];
+      alternativeMatch = best.item;
+      altPairs = best.pairs;
+      diffPercentage = best.maxDeficitPct;
+      diffTorque = best.maxDeficitNm;
+      lowerTorque = best.minActual;
     }
   }
 
   let stdTorque = 0;
+  let stdPairs = null;
   if (standardMatch) {
-    const stdPairs = getSingleActingTorquePairs(standardMatch, pressureKey, failPosition, isFourTorqueMode, torques);
+    stdPairs = getSingleActingTorquePairs(standardMatch, pressureKey, failPosition, isFourTorqueMode, torques);
     const activeStd = (stdPairs || []).filter((p) => p.required > 0);
     stdTorque = activeStd.length > 0
       ? Math.min(...activeStd.map((p) => p.actual))
@@ -216,6 +237,8 @@ const getSingleActingMatchWithAlternative = (
   return {
     standardMatch,
     alternativeMatch,
+    altPairs,
+    stdPairs,
     diffPercentage: Number(diffPercentage.toFixed(2)),
     diffTorque: Number(diffTorque.toFixed(1)),
     lowerTorque,
@@ -354,6 +377,7 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
   // ========== ACTUATOR SELECTION & 10% ALTERNATIVE LOGIC ==========
   const [selectedModelChoice, setSelectedModelChoice] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [confirmingLowModel, setConfirmingLowModel] = useState(false);
   const [lastPromptedKey, setLastPromptedKey] = useState("");
 
   const matchResult = useMemo(() => {
@@ -399,23 +423,26 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
 
   // Track unique torque configuration to prompt user once per torque input
   const currentTorqueKey = isFourTorqueMode
-    ? `4T_${btoWithFOS.toFixed(1)}_${etoWithFOS.toFixed(1)}_${btcWithFOS.toFixed(1)}_${etcWithFOS.toFixed(1)}_${airPressureNum}_${failPosition}_${actuatorSeries}_${alternativeMatch?.model || 'none'}`
-    : `1T_${singleTorqueWithFOS.toFixed(1)}_${airPressureNum}_${failPosition}_${actuatorSeries}_${alternativeMatch?.model || 'none'}`;
+    ? `4T_${btoWithFOS.toFixed(1)}_${etoWithFOS.toFixed(1)}_${btcWithFOS.toFixed(1)}_${etcWithFOS.toFixed(1)}_${airPressureNum}_${failPosition}_${actuatorSeries}_${alternativeMatch?.model || 'none'}_${alternativeMatch?.spring_qty || ''}`
+    : `1T_${singleTorqueWithFOS.toFixed(1)}_${airPressureNum}_${failPosition}_${actuatorSeries}_${alternativeMatch?.model || 'none'}_${alternativeMatch?.spring_qty || ''}`;
 
   useEffect(() => {
-    if (inputTorqueNum > 0 && hasAlternative && alternativeMatch && standardMatch) {
-      if (lastPromptedKey !== currentTorqueKey) {
-        setIsModalOpen(true);
-        setLastPromptedKey(currentTorqueKey);
-        setSelectedModelChoice(null); // Reset manual choice when inputs change
-      }
-    } else if (!hasAlternative && selectedModelChoice) {
-      setSelectedModelChoice(null);
+    if (lastPromptedKey !== currentTorqueKey) {
+      setConfirmingLowModel(false);
+      setLastPromptedKey(currentTorqueKey);
+      setSelectedModelChoice(null); // Reset manual choice when inputs change
     }
-  }, [currentTorqueKey, hasAlternative, inputTorqueNum, alternativeMatch, standardMatch, lastPromptedKey, selectedModelChoice]);
+  }, [currentTorqueKey, lastPromptedKey]);
 
   // The model in effect: user's manual modal choice or standard formula match
   const effectiveMatch = selectedModelChoice || standardMatch;
+  const isUsingAlternativeModel = Boolean(
+    hasAlternative &&
+    alternativeMatch &&
+    effectiveMatch &&
+    effectiveMatch.model === alternativeMatch.model &&
+    (effectiveMatch.spring_qty ?? null) === (alternativeMatch.spring_qty ?? null)
+  );
 
   // ========== RECALCULATE FUNCTION (sets all output fields from formulas) ==========
   const recalculateOutputs = useCallback(() => {
@@ -908,16 +935,16 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
                       Alternative Model Available:
                     </span>{" "}
                     <span className="text-gray-700">
-                      <strong>{alternativeMatch.model}</strong> ({matchResult.lowerTorque} Nm) is within <strong>{matchResult.diffPercentage}%</strong> of required torque ({inputTorqueWithFOS.toFixed(1)} Nm).
+                      <strong>{alternativeMatch.model}{alternativeMatch.spring_qty ? ` (${alternativeMatch.spring_qty} Spr)` : ""}</strong> ({matchResult.lowerTorque} Nm) is within <strong>{matchResult.diffPercentage}%</strong> of required torque ({inputTorqueWithFOS.toFixed(1)} Nm).
                     </span>
                     <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
-                      Selected: <strong>{effectiveMatch?.model}</strong> {effectiveMatch?.model === alternativeMatch.model ? "— Economical Option" : "— Standard Match"}
+                      Selected: <strong>{effectiveMatch?.model}{effectiveMatch?.spring_qty ? ` (${effectiveMatch.spring_qty} Spr)` : ""}</strong> {isUsingAlternativeModel ? "— Lower Torque Option" : "— Standard Match"}
                     </div>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setIsModalOpen(true)}
+                  onClick={() => { setConfirmingLowModel(false); setIsModalOpen(true); }}
                   className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-lg shrink-0 shadow-sm transition-all text-xs"
                 >
                   Compare & Choose
@@ -1079,9 +1106,15 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
               <h2 className="text-xl font-bold text-gray-800">Selection Output</h2>
             </div>
 
-            <p className="text-xs text-amber-600 bg-amber-50 p-3 rounded-lg mb-6 border border-amber-100 font-medium">
-              * You can manually edit any output field. Click <b>"Recalculate Outputs"</b> to restore formula-based values.
-            </p>
+            {isUsingAlternativeModel && (
+              <div className="text-xs text-amber-800 bg-amber-50 p-3.5 rounded-xl mb-6 border border-amber-200 font-medium flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold block">Lower-Torque Model Selected</span>
+                  You have selected <strong>{effectiveMatch?.model}{effectiveMatch?.spring_qty ? ` (${effectiveMatch.spring_qty} Springs)` : ""}</strong>, which is <strong>-{matchResult?.diffTorque} Nm (-{matchResult?.diffPercentage}%)</strong> below the target FOS torque.
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-3 text-sm">
               {[
@@ -1176,156 +1209,223 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             {/* Modal Header */}
-            {/* <div className="bg-gradient-to-r from-amber-500 via-indigo-600 to-indigo-700 p-6 text-white relative">
+            <div className="p-5 text-white relative">
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="absolute right-4 top-4 p-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors"
+                onClick={() => { setIsModalOpen(false); setConfirmingLowModel(false); }}
+                className="absolute right-4 top-4 p-1.5 rounded-full  hover:bg-white/30 text-black transition-colors"
                 title="Close"
               >
                 <X className="w-5 h-5" />
               </button>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center">
+                {/* <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center">
                   <Sparkles className="w-6 h-6 text-amber-200" />
-                </div>
+                </div> */}
                 <div>
-                  <h3 className="text-xl font-bold">Alternative Model Recommendation</h3>
-                  <p className="text-xs text-white/90 mt-0.5">
-                    Torque requirement is within 10% tolerance — review and pick your preferred model
+                  <h3 className="text-lg text-black/90 font-bold">Model Comparison (Within 10% Tolerance)</h3>
+                  <p className="text-xs text-black/90 mt-0.5">
+                    Compare both options and select the preferred model
                   </p>
                 </div>
               </div>
-            </div> */}
+            </div>
 
             {/* Modal Body */}
-            <div className="p-6 space-y-6">
+            <div className="p-6 space-y-5">
               {/* Informative alert box */}
-               <button
-                type="button"
-                onClick={() => setIsModalOpen(false)}
-                className="absolute right-4 top-4 p-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors"
-                title="Close"
-              >
-                <X className="w-5 h-5" />
-              </button>
               <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-900 flex items-start gap-3">
                 <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                 <div>
                   <span className="font-semibold block mb-0.5">
                     Required Torque with FOS: {inputTorqueWithFOS.toFixed(1)} Nm (Base: {inputTorqueNum} Nm + {factorOfSafety} FOS)
                   </span>
-                  The model <strong>{alternativeMatch.model}</strong> delivers <strong>{matchResult.lowerTorque} Nm</strong> at {airPressure} bar. It is only <strong>{matchResult.diffTorque} Nm ({matchResult.diffPercentage}%)</strong> below the target FOS torque, while still delivering <strong>{(((matchResult.lowerTorque - inputTorqueNum) / inputTorqueNum) * 100).toFixed(1)}%</strong> actual safety margin.
+                  <strong>{alternativeMatch.model}{alternativeMatch.spring_qty ? ` (${alternativeMatch.spring_qty} Springs)` : ""}</strong> is within <strong>{matchResult.diffPercentage}%</strong> (<strong>-{matchResult.diffTorque} Nm</strong>) of the target FOS torque at {airPressure} bar.
                 </div>
               </div>
 
-              {/* Two models side-by-side */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {/* Option 1: Economical Model */}
-                <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
-                  effectiveMatch?.model === alternativeMatch.model
-                    ? "border-emerald-500 bg-emerald-50/40 shadow-sm"
-                    : "border-emerald-200 bg-emerald-50/15 hover:border-emerald-400"
-                }`}>
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
-                        Cost-Effective Choice
-                      </span>
-                      {standardMatch.price_inr > alternativeMatch.price_inr && (
-                        <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md">
-                          Save ₹{(standardMatch.price_inr - alternativeMatch.price_inr).toLocaleString('en-IN')}
-                        </span>
-                      )}
-                    </div>
-                    <h4 className="text-xl font-bold text-gray-900">{alternativeMatch.model}</h4>
-                    <p className="text-xs text-gray-500 mt-0.5">Torque Output: <strong>{matchResult.lowerTorque} Nm</strong></p>
-
-                    <div className="mt-4 space-y-2 text-xs text-gray-600 border-t border-emerald-100 pt-3">
-                      <div className="flex justify-between">
-                        <span>Torque Deficit from FOS:</span>
-                        <span className="font-semibold text-amber-700">-{matchResult.diffTorque} Nm ({matchResult.diffPercentage}%)</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Actual Safety Margin:</span>
-                        <span className="font-semibold text-emerald-700">
-                          +{(((matchResult.lowerTorque - inputTorqueNum) / inputTorqueNum) * 100).toFixed(1)}%
-                        </span>
-                      </div>
-                      <div className="flex justify-between text-sm font-bold text-gray-900 pt-1.5 border-t border-emerald-100">
-                        <span>Unit Price:</span>
-                        <span className="text-emerald-700">₹ {alternativeMatch.price_inr?.toLocaleString('en-IN')}</span>
-                      </div>
+              {confirmingLowModel ? (
+                <div className="bg-amber-50/70 border-2 border-amber-300 rounded-2xl p-5 space-y-4">
+                  <div className="flex items-start gap-3">
+                    <AlertCircle className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <h4 className="text-base font-bold text-gray-900">
+                        Confirm Lower-Torque Model Selection
+                      </h4>
+                      <p className="text-sm text-gray-700 mt-1">
+                        Is it okay to choose <strong>{alternativeMatch.model}{alternativeMatch.spring_qty ? ` (${alternativeMatch.spring_qty} Springs)` : ""}</strong> with a torque difference of{" "}
+                        <strong className="text-amber-700">-{matchResult.diffTorque} Nm (-{matchResult.diffPercentage}%)</strong> below the target FOS torque?
+                      </p>
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedModelChoice(alternativeMatch);
-                      setIsModalOpen(false);
-                    }}
-                    className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
-                      effectiveMatch?.model === alternativeMatch.model
-                        ? "bg-emerald-700 text-white ring-2 ring-emerald-500 ring-offset-2"
-                        : "bg-emerald-600 hover:bg-emerald-700 text-white"
-                    }`}
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    {effectiveMatch?.model === alternativeMatch.model ? "Selected: " : "Choose "} {alternativeMatch.model}
-                  </button>
+                  <div className="flex flex-col sm:flex-row justify-end gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingLowModel(false)}
+                      className="px-4 py-2.5 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 rounded-xl text-xs font-bold transition-all"
+                    >
+                      Go Back
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedModelChoice(alternativeMatch);
+                        setConfirmingLowModel(false);
+                        setIsModalOpen(false);
+                      }}
+                      className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-all flex items-center justify-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      Yes, Confirm {alternativeMatch.model}{alternativeMatch.spring_qty ? ` (${alternativeMatch.spring_qty} Spr)` : ""}
+                    </button>
+                  </div>
                 </div>
-
-                {/* Option 2: Standard Higher Match */}
-                <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
-                  effectiveMatch?.model === standardMatch.model
-                    ? "border-indigo-500 bg-indigo-50/40 shadow-sm"
-                    : "border-gray-200 bg-gray-50/40 hover:border-gray-300"
-                }`}>
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-[10px] font-bold uppercase tracking-wider bg-gray-200 text-gray-700 px-2.5 py-0.5 rounded-full">
-                        Standard Higher Match
-                      </span>
-                    </div>
-                    <h4 className="text-xl font-bold text-gray-900">{standardMatch.model}</h4>
-                    <p className="text-xs text-gray-500 mt-0.5">Torque Output: <strong>{matchResult.standardTorque} Nm</strong></p>
-
-                    <div className="mt-4 space-y-2 text-xs text-gray-600 border-t border-gray-100 pt-3">
-                      <div className="flex justify-between">
-                        <span>Torque Surplus:</span>
-                        <span className="font-semibold text-emerald-700">+{(matchResult.standardTorque - inputTorqueWithFOS).toFixed(1)} Nm</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>Actual Safety Margin:</span>
-                        <span className="font-semibold text-indigo-700">
-                          +{(((matchResult.standardTorque - inputTorqueNum) / inputTorqueNum) * 100).toFixed(1)}%
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Option 1: Economical / Lower Model */}
+                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                    isUsingAlternativeModel
+                      ? "border-emerald-500 bg-emerald-50/40 shadow-sm"
+                      : "border-emerald-200 bg-emerald-50/15 hover:border-emerald-400"
+                  }`}>
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
+                          Lower Torque Option
                         </span>
+                        {standardMatch.price_inr > alternativeMatch.price_inr && (
+                          <span className="text-[11px] font-bold text-emerald-700 bg-emerald-100/80 px-2 py-0.5 rounded-md">
+                            Save ₹{(standardMatch.price_inr - alternativeMatch.price_inr).toLocaleString('en-IN')}
+                          </span>
+                        )}
                       </div>
-                      <div className="flex justify-between text-sm font-bold text-gray-900 pt-1.5 border-t border-gray-100">
-                        <span>Unit Price:</span>
-                        <span className="text-gray-900">₹ {standardMatch.price_inr?.toLocaleString('en-IN')}</span>
+                      <div className="flex items-baseline gap-2">
+                        <h4 className="text-xl font-bold text-gray-900">{alternativeMatch.model}</h4>
+                        {alternativeMatch.spring_qty && (
+                          <span className="text-xs font-bold bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md border border-indigo-100">
+                            {alternativeMatch.spring_qty} Springs
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-3 space-y-1.5 text-xs text-gray-600 border-t border-emerald-100 pt-3">
+                        {matchResult.altPairs ? (
+                          matchResult.altPairs.map((pair, pIdx) => (
+                            <div key={pIdx} className="flex justify-between items-center">
+                              <span>{pair.label}:</span>
+                              <span className={`font-semibold ${pair.actual < pair.required ? "text-amber-700" : "text-gray-800"}`}>
+                                {pair.actual} Nm {pair.required > 0 && pair.actual < pair.required ? `(Req: ${pair.required.toFixed(1)})` : ""}
+                              </span>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="flex justify-between">
+                            <span>Torque Output:</span>
+                            <span className="font-semibold text-gray-800">{matchResult.lowerTorque} Nm</span>
+                          </div>
+                        )}
+                        <div className="flex justify-between pt-1 border-t border-emerald-100/70">
+                          <span>Max Torque Deficit:</span>
+                          <span className="font-semibold text-amber-700">-{matchResult.diffTorque} Nm ({matchResult.diffPercentage}%)</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Actual Safety Margin:</span>
+                          <span className="font-semibold text-emerald-700">
+                            +{(((matchResult.lowerTorque - inputTorqueNum) / inputTorqueNum) * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-sm font-bold text-gray-900 pt-1.5 border-t border-emerald-100">
+                          <span>Unit Price:</span>
+                          <span className="text-emerald-700">₹ {alternativeMatch.price_inr?.toLocaleString('en-IN')}</span>
+                        </div>
                       </div>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setConfirmingLowModel(true)}
+                      className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
+                        isUsingAlternativeModel
+                          ? "bg-emerald-700 text-white ring-2 ring-emerald-500 ring-offset-2"
+                          : "bg-emerald-600 hover:bg-emerald-700 text-white"
+                      }`}
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      {isUsingAlternativeModel ? "Selected: " : "Choose "} {alternativeMatch.model}{alternativeMatch.spring_qty ? ` (${alternativeMatch.spring_qty} Spr)` : ""}
+                    </button>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedModelChoice(standardMatch);
-                      setIsModalOpen(false);
-                    }}
-                    className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
-                      effectiveMatch?.model === standardMatch.model
-                        ? "bg-slate-900 text-white ring-2 ring-slate-700 ring-offset-2"
-                        : "bg-gray-800 hover:bg-gray-900 text-white"
-                    }`}
-                  >
-                    <CheckCircle2 className="w-4 h-4" />
-                    {effectiveMatch?.model === standardMatch.model ? "Selected: " : "Choose "} {standardMatch.model}
-                  </button>
+                  {/* Option 2: Standard Higher Match */}
+                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
+                    !isUsingAlternativeModel
+                      ? "border-indigo-500 bg-indigo-50/40 shadow-sm"
+                      : "border-gray-200 bg-gray-50/40 hover:border-gray-300"
+                  }`}>
+                    <div>
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-[10px] font-bold uppercase tracking-wider bg-gray-200 text-gray-700 px-2.5 py-0.5 rounded-full">
+                          Standard Higher Match
+                        </span>
+                      </div>
+                      <div className="flex items-baseline gap-2">
+                        <h4 className="text-xl font-bold text-gray-900">{standardMatch.model}</h4>
+                        {standardMatch.spring_qty && (
+                          <span className="text-xs font-bold bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md border border-indigo-100">
+                            {standardMatch.spring_qty} Springs
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-3 space-y-1.5 text-xs text-gray-600 border-t border-gray-100 pt-3">
+                        {matchResult.stdPairs ? (
+                          matchResult.stdPairs.map((pair, pIdx) => (
+                            <div key={pIdx} className="flex justify-between items-center">
+                              <span>{pair.label}:</span>
+                              <span className="font-semibold text-gray-800">{pair.actual} Nm</span>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="flex justify-between">
+                            <span>Torque Output:</span>
+                            <span className="font-semibold text-gray-800">{matchResult.standardTorque} Nm</span>
+                          </div>
+                        )}
+                        <div className="flex justify-between pt-1 border-t border-gray-100">
+                          <span>Torque Surplus:</span>
+                          <span className="font-semibold text-emerald-700">+{(matchResult.standardTorque - inputTorqueWithFOS).toFixed(1)} Nm</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span>Actual Safety Margin:</span>
+                          <span className="font-semibold text-indigo-700">
+                            +{(((matchResult.standardTorque - inputTorqueNum) / inputTorqueNum) * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-sm font-bold text-gray-900 pt-1.5 border-t border-gray-100">
+                          <span>Unit Price:</span>
+                          <span className="text-gray-900">₹ {standardMatch.price_inr?.toLocaleString('en-IN')}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedModelChoice(standardMatch);
+                        setConfirmingLowModel(false);
+                        setIsModalOpen(false);
+                      }}
+                      className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
+                        !isUsingAlternativeModel
+                          ? "bg-slate-900 text-white ring-2 ring-slate-700 ring-offset-2"
+                          : "bg-gray-800 hover:bg-gray-900 text-white"
+                      }`}
+                    >
+                      <CheckCircle2 className="w-4 h-4" />
+                      {!isUsingAlternativeModel ? "Selected: " : "Choose "} {standardMatch.model}{standardMatch.spring_qty ? ` (${standardMatch.spring_qty} Spr)` : ""}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
           </div>
         </div>
