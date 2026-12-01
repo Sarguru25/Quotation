@@ -30,8 +30,8 @@ export default function Sidebar({ onClose }) {
   const allLinks = [
     { name: "Dashboard", href: "/dashboard", icon: LayoutDashboard, requiresAny: [] },
     { name: "Quotations", href: "/dashboard/quotations", icon: FileText, requiresAny: [PERMISSIONS.QUOTATION.VIEW] },
-    { name: "Sales Orders", href: "/dashboard/sales-orders", icon: ClipboardList},
-    { name: "Invoices", href: "/dashboard/invoices", icon: FileText},
+    { name: "Sales Orders", href: "/dashboard/sales-orders", icon: ClipboardList, requiresAny: [PERMISSIONS.SALES_ORDER.VIEW] },
+    { name: "Invoices", href: "/dashboard/invoices", icon: FileText, requiresAny: [PERMISSIONS.INVOICE.VIEW] },
     { name: "Customers", href: "/dashboard/customers", icon: Users, requiresAny: [PERMISSIONS.CUSTOMER.VIEW] },
     { name: "Selection", href: "/dashboard/selection", icon: FilePlus, requiresAny: [PERMISSIONS.SELECTION.VIEW, PERMISSIONS.CUSTOM_QUOTE.VIEW] },
     { name: "Items", href: "/dashboard/items", icon: ListPlus, requiresAny: [PERMISSIONS.PRODUCT.VIEW] },

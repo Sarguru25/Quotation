@@ -3,7 +3,6 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/authOptions";
 import dbConnect from "@/lib/db";
 import Selection from "@/models/Selection";
-import User from "@/models/User";
 import { PERMISSIONS, hasPermission } from "@/lib/rbac/permissions";
 
 export async function GET(req) {
@@ -31,24 +30,8 @@ export async function GET(req) {
     const sortField = searchParams.get("sortField") || "createdAt";
     const sortOrder = searchParams.get("sortOrder") === "asc" ? 1 : -1;
 
-    // Role-based filtering
+    // Public listing for all users with selection view permission
     let filter = {};
-    const canViewAll = hasPermission(userPermissions, PERMISSIONS.SELECTION.VIEW_ALL) || session.user.role === "Admin";
-
-    if (!canViewAll) {
-      if (session.user.role === "Manager") {
-        // Manager can see their own selections + selections from direct subordinates
-        const employees = await User.find({ managerId: session.user.id }).select("_id").lean();
-        const employeeIds = employees.map(emp => emp._id);
-        filter.$or = [
-          { created_by: session.user.id },
-          { created_by: { $in: employeeIds } }
-        ];
-      } else {
-        // Standard user only sees their own selections
-        filter.created_by = session.user.id;
-      }
-    }
 
     // Status filter
     if (status && status !== "all") {
