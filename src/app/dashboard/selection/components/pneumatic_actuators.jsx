@@ -508,10 +508,10 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
       failPosition === "Fail Stay - Double Acting"
         ? "Air-to-open and air-to-close (Double Acting)"
         : failPosition === "Fail Open - Single Acting"
-        ? "Spring-to-open and air-to-close (Single Acting)"
-        : failPosition === "Fail Close - Single Acting"
-        ? "Air-to-open and spring-to-close (Single Acting)"
-        : ""
+          ? "Spring-to-open and air-to-close (Single Acting)"
+          : failPosition === "Fail Close - Single Acting"
+            ? "Air-to-open and spring-to-close (Single Acting)"
+            : ""
     );
 
     // Product is fixed
@@ -684,10 +684,10 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
 
   // ========== DROPDOWN OPTIONS ==========
   const valveOptions = ["Ball Valve", "Butterfly Valve", "Plug Valve"];
-  const isoMountingOptions = ["none", "F03",  "F04", "F05", "F07", "F10", "F12", "F14", "F16"];
+  const isoMountingOptions = ["none", "F03", "F04", "F05", "F07", "F10", "F12", "F14", "F16"];
   const shaftProfileOptions = ["Double Square", "Double D", "Key Way"];
   const safetyOptions = ["20%", "25%", "30%", "40%", "50%", "100%"];
-  const airPressureOptions = ["2", "2.5", "3", "4", "4.5", "5", "5.5", "6"];
+  const airPressureOptions = ["2", "2.5", "3", "4", "4.5", "5", "5.5", "6", "8"];
   const failPositionOptions = ["Fail Open - Single Acting", "Fail Close - Single Acting", "Fail Stay - Double Acting"];
   const actuatorSeriesOptions = ["ZRA", "ZRB", "ZRC", "ZRD"];
   const accessoriesAFROptions = ["", "ZOFR", "ZOFR-02-S3RP0", "ZOFR-02-D3RP0", "ZOFR-01-S3RP0", "ZOFR-01-D3RP0", "ZOFR-02-S3RP0F", "ZOFR-02-D3RP0F"];
@@ -765,6 +765,25 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
                 <label className={labelClass}>Adaptor (Required?)</label>
                 <input type="text" value={adaptorRequired} readOnly className={readOnlyClass} />
               </div>
+              <div>
+                <label className={labelClass}>Fail Positions</label>
+                <div className="relative">
+                  <select value={failPosition} onChange={(e) => setFailPosition(e.target.value)} className={selectClass}>
+                    {failPositionOptions.map(opt => <option key={opt}>{opt}</option>)}
+                  </select>
+                  <ChevronDown className="absolute right-3 top-3.5 w-4 h-4 text-gray-400 pointer-events-none" />
+                </div>
+              </div>
+
+              <div>
+                <label className={labelClass}>Air Pressure (Input Bar)</label>
+                <div className="relative">
+                  <select value={airPressure} onChange={(e) => setAirPressure(e.target.value)} className={selectClass}>
+                    {airPressureOptions.map(opt => <option key={opt}>{opt}</option>)}
+                  </select>
+                  <ChevronDown className="absolute right-3 top-3.5 w-4 h-4 text-gray-400 pointer-events-none" />
+                </div>
+              </div>
 
               {isFourTorqueMode ? (
                 <div className="md:col-span-2 bg-blue-50/40 border border-blue-100 rounded-xl p-4 space-y-3">
@@ -798,6 +817,7 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
                       />
                       <span className="text-[10px] text-gray-500 mt-1 block">w/ FOS: <b>{btoWithFOS.toFixed(1)}</b></span>
                     </div>
+
                     <div>
                       <label className="block text-[11px] font-bold text-gray-700 mb-1">
                         ETO <span className="text-gray-400 font-normal">({failPosition === "Fail Open - Single Acting" ? "Spring 0" : "Piston 90"})</span>
@@ -880,26 +900,6 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
                   readOnly
                   className={readOnlyClass}
                 />
-              </div>
-
-              <div>
-                <label className={labelClass}>Air Pressure (Input Bar)</label>
-                <div className="relative">
-                  <select value={airPressure} onChange={(e) => setAirPressure(e.target.value)} className={selectClass}>
-                    {airPressureOptions.map(opt => <option key={opt}>{opt}</option>)}
-                  </select>
-                  <ChevronDown className="absolute right-3 top-3.5 w-4 h-4 text-gray-400 pointer-events-none" />
-                </div>
-              </div>
-
-              <div>
-                <label className={labelClass}>Fail Positions</label>
-                <div className="relative">
-                  <select value={failPosition} onChange={(e) => setFailPosition(e.target.value)} className={selectClass}>
-                    {failPositionOptions.map(opt => <option key={opt}>{opt}</option>)}
-                  </select>
-                  <ChevronDown className="absolute right-3 top-3.5 w-4 h-4 text-gray-400 pointer-events-none" />
-                </div>
               </div>
 
               <div>
@@ -1283,11 +1283,10 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {/* Option 1: Economical / Lower Model */}
-                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
-                    isUsingAlternativeModel
+                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${isUsingAlternativeModel
                       ? "border-emerald-500 bg-emerald-50/40 shadow-sm"
                       : "border-emerald-200 bg-emerald-50/15 hover:border-emerald-400"
-                  }`}>
+                    }`}>
                     <div>
                       <div className="flex items-center justify-between gap-2 mb-2">
                         <span className="text-[10px] font-bold uppercase tracking-wider bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full">
@@ -1344,11 +1343,10 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
                     <button
                       type="button"
                       onClick={() => setConfirmingLowModel(true)}
-                      className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
-                        isUsingAlternativeModel
+                      className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${isUsingAlternativeModel
                           ? "bg-emerald-700 text-white ring-2 ring-emerald-500 ring-offset-2"
                           : "bg-emerald-600 hover:bg-emerald-700 text-white"
-                      }`}
+                        }`}
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       {isUsingAlternativeModel ? "Selected: " : "Choose "} {alternativeMatch.model}{alternativeMatch.spring_qty ? ` (${alternativeMatch.spring_qty} Spr)` : ""}
@@ -1356,11 +1354,10 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
                   </div>
 
                   {/* Option 2: Standard Higher Match */}
-                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${
-                    !isUsingAlternativeModel
+                  <div className={`p-5 rounded-2xl border-2 transition-all flex flex-col justify-between ${!isUsingAlternativeModel
                       ? "border-indigo-500 bg-indigo-50/40 shadow-sm"
                       : "border-gray-200 bg-gray-50/40 hover:border-gray-300"
-                  }`}>
+                    }`}>
                     <div>
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-[10px] font-bold uppercase tracking-wider bg-gray-200 text-gray-700 px-2.5 py-0.5 rounded-full">
@@ -1414,11 +1411,10 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
                         setConfirmingLowModel(false);
                         setIsModalOpen(false);
                       }}
-                      className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${
-                        !isUsingAlternativeModel
+                      className={`mt-5 w-full py-2.5 px-4 rounded-xl text-xs font-bold transition-all shadow-sm flex items-center justify-center gap-1.5 ${!isUsingAlternativeModel
                           ? "bg-slate-900 text-white ring-2 ring-slate-700 ring-offset-2"
                           : "bg-gray-800 hover:bg-gray-900 text-white"
-                      }`}
+                        }`}
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       {!isUsingAlternativeModel ? "Selected: " : "Choose "} {standardMatch.model}{standardMatch.spring_qty ? ` (${standardMatch.spring_qty} Spr)` : ""}

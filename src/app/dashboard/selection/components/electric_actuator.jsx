@@ -659,22 +659,19 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-gray-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200">
             {/* Modal Header */}
-            <div className="bg-gradient-to-r from-amber-500 via-indigo-600 to-indigo-700 p-5 text-white relative">
+            <div className="p-5 text-white relative">
               <button
                 type="button"
                 onClick={() => { setIsModalOpen(false); setConfirmingLowModel(false); }}
-                className="absolute right-4 top-4 p-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white transition-colors"
+                className="absolute right-4 top-4 p-1.5 rounded-full bg-black/20 hover:bg-black/30 text-white transition-colors"
                 title="Close"
               >
                 <X className="w-5 h-5" />
               </button>
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-white/20 backdrop-blur-md flex items-center justify-center">
-                  <Sparkles className="w-6 h-6 text-amber-200" />
-                </div>
                 <div>
-                  <h3 className="text-lg font-bold">Model Comparison (Within 10% Tolerance)</h3>
-                  <p className="text-xs text-white/90 mt-0.5">
+                  <h3 className="text-lg text-black/90 font-bold">Model Comparison (Within 10% Tolerance)</h3>
+                  <p className="text-xs text-black/90 mt-0.5">
                     Compare both electric actuator options and select your preferred model
                   </p>
                 </div>
