@@ -151,7 +151,6 @@ export default function QuotationsPage() {
   const [isCloning, setIsCloning] = useState(false);
   const [savingAction, setSavingAction] = useState(null); // 'draft' | 'submit' | null
   const saving = Boolean(savingAction);
-  const [toastMsg, setToastMsg] = useState(null);
   const [isSyncing, setIsSyncing] = useState(false);
 
   // Excel Bulk Import States
@@ -162,8 +161,13 @@ export default function QuotationsPage() {
   const fileInputRef = useRef(null);
 
   function showToast(message, type = "success") {
-    setToastMsg({ message, type });
-    setTimeout(() => setToastMsg(null), 3500);
+    if (type === "error") {
+      toast.error(message);
+    } else if (type === "info") {
+      toast(message);
+    } else {
+      toast.success(message);
+    }
   }
 
   const handleFullFetch = async () => {
@@ -573,7 +577,28 @@ export default function QuotationsPage() {
   const total = afterDiscount + taxTotal + adjustment;
 
   async function handleSaveQuotation(isSubmit = false) {
-    if (!form.customer_id) { showToast("Please select a customer", "error"); return; }
+    if (!form.customer_id) {
+      showToast("Please select a customer before saving the quotation.", "error");
+      return;
+    }
+
+    const rawItems = form.line_items || [];
+    if (rawItems.length === 0) {
+      showToast("Quotation must contain at least one line item.", "error");
+      return;
+    }
+
+    for (let i = 0; i < rawItems.length; i++) {
+      const it = rawItems[i];
+      const hasId = Boolean(it.item_id && String(it.item_id).trim());
+      const hasName = Boolean(it.name && String(it.name).trim());
+      const hasDesc = Boolean(it.description && String(it.description).trim());
+
+      if (!hasId && !hasDesc && !hasName) {
+        showToast(`Item #${i + 1}: Select an item or give a description to create the quotation.`, "error");
+        return;
+      }
+    }
 
     // If updating an approved quotation, ask for explicit confirmation before submitting for approval
     if (editingId && isSubmit) {
