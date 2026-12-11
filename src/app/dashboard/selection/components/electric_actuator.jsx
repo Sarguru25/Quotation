@@ -12,6 +12,9 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
   const [turnType, setTurnType] = useState("Quarter Turn");
   const [operatingType, setOperatingType] = useState("Switch Type");
   const [torque, setTorque] = useState("");
+  const [inputTorqueWOFOS, setInputTorqueWOFOS] = useState("");
+  const [torqueEntryMode, setTorqueEntryMode] = useState("wo_fos"); // 'wo_fos' | 'with_fos'
+  const [factorOfSafety, setFactorOfSafety] = useState("30%");
   const [currentType, setCurrentType] = useState("AC");
   const [acType, setAcType] = useState("Single Phase");
   const [voltage, setVoltage] = useState("");
@@ -44,6 +47,7 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
   const [outputUsdPrice, setOutputUsdPrice] = useState(0);
 
   // ========== DROPDOWN OPTIONS ==========
+  const safetyOptions = ["0%","20%", "25%", "30%", "40%", "50%", "100%"];
   const actuatorOptions = ["ZREQT", "ZREQM"];
   const turnTypeOptions = ["Quarter Turn", "Multi Turn"];
   const operatingTypeOptions = ["Switch Type", "Modulating", "Intelligent", "Super Intelligent"];
@@ -169,6 +173,15 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
     if (!mountingBaseOptions.includes(mountingBase)) setMountingBase(mountingBaseOptions[0] || "");
   }, [actuator, frequencyOptions, frequency, temperatureOptions, manualOperationOptions, torqueSwitchOptions, mountingBaseOptions, temperature, manualOperation, torqueSwitch, mountingBase]);
 
+  // ========== DERIVED TORQUE WITH / WITHOUT FOS ==========
+  const safetyFactorNum = parseFloat(factorOfSafety) / 100;
+  const inputTorqueNum = torqueEntryMode === "with_fos"
+    ? (torque === "" ? 0 : (parseFloat(torque) || 0) / (1 + safetyFactorNum))
+    : (parseFloat(inputTorqueWOFOS) || 0);
+  const inputTorqueWithFOS = torqueEntryMode === "with_fos"
+    ? (parseFloat(torque) || 0)
+    : inputTorqueNum * (1 + safetyFactorNum);
+
   // ACTUATOR MATCHING & 10% ALTERNATIVE LOGIC
   const [selectedModelChoice, setSelectedModelChoice] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -186,8 +199,8 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
       return { standardMatch: null, alternativeMatch: null, diffPercentage: 0, diffTorque: 0, lowerTorque: 0, standardTorque: 0 };
     }
 
-    const targetTorque = Number(torque) || 0;
-    if (!torque || targetTorque <= 0) {
+    const targetTorque = inputTorqueWithFOS;
+    if (targetTorque <= 0) {
       return {
         standardMatch: products[0],
         alternativeMatch: null,
@@ -229,13 +242,13 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
       lowerTorque,
       standardTorque: Number(standardMatch?.torque_nm || 0),
     };
-  }, [operationData, torque]);
+  }, [operationData, inputTorqueWithFOS]);
 
   const standardMatch = matchResult.standardMatch;
   const alternativeMatch = matchResult.alternativeMatch;
   const hasAlternative = Boolean(alternativeMatch);
 
-  const currentTorqueKey = `${actuator}_${operatingType}_${Number(torque) || 0}_${alternativeMatch?.model || 'none'}`;
+  const currentTorqueKey = `${actuator}_${operatingType}_${inputTorqueWithFOS.toFixed(1)}_${alternativeMatch?.model || 'none'}`;
 
   useEffect(() => {
     if (lastPromptedKey !== currentTorqueKey) {
@@ -287,7 +300,16 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
       setActuator(editProduct.actuator || "ZREQT");
       setTurnType(editProduct.turnType || "Quarter Turn");
       setOperatingType(editProduct.operatingType || "Switch Type");
-      setTorque(editProduct.torque || "");
+      setFactorOfSafety(editProduct.factorOfSafety || "30%");
+      if (editProduct.inputTorqueWOFOS !== undefined && editProduct.inputTorqueWOFOS !== "") {
+        setTorqueEntryMode("wo_fos");
+        setInputTorqueWOFOS(editProduct.inputTorqueWOFOS);
+        setTorque("");
+      } else {
+        setTorqueEntryMode("with_fos");
+        setTorque(editProduct.torque || "");
+        setInputTorqueWOFOS("");
+      }
       setCurrentType(editProduct.currentType || "AC");
       setAcType(editProduct.acType || "Single Phase");
       setVoltage(editProduct.voltage || "");
@@ -305,17 +327,23 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
   }, [editProduct]);
 
   const addToQuotation = () => {
-    const description = `Model = ${outputModel}\nTorque = ${outputTorque} Nm\nOperating Type = ${operatingType}\nVoltage = ${voltage}\nFrequency = ${frequency}\nActuator Type = ${actuator}\nEnclosure Rating = ${enclosureRating}\nTemperature = ${temperature}\nManual Operation = ${manualOperation}\nTorque Switch = ${torqueSwitch}\nLimit Switch = ${limitSwitch}\nMounting Base = ${mountingBase}\nStem Dia = ${stemDia}`;
+    const torqueWOFOSVal = torqueEntryMode === "with_fos"
+      ? (torque === "" ? "" : inputTorqueNum.toFixed(1))
+      : inputTorqueWOFOS;
+    const torqueWithFOSVal = inputTorqueWithFOS > 0 ? inputTorqueWithFOS.toFixed(1) : "";
+    const description = `Model = ${outputModel}\nTorque w/ FOS = ${torqueWithFOSVal || outputTorque} Nm\nOperating Type = ${operatingType}\nVoltage = ${voltage}\nFrequency = ${frequency}\nActuator Type = ${actuator}\nEnclosure Rating = ${enclosureRating}\nTemperature = ${temperature}\nManual Operation = ${manualOperation}\nTorque Switch = ${torqueSwitch}\nLimit Switch = ${limitSwitch}\nMounting Base = ${mountingBase}\nStem Dia = ${stemDia}`;
 
     const newProduct = {
       id: editProduct ? editProduct.id : Date.now(),
       productCategory: 'Electric Actuator',
       description,
-      detailsSummary: `Actuator: ${actuator}, Torque: ${torque} Nm\nVoltage: ${voltage}, Freq: ${frequency}`,
+      detailsSummary: `Actuator: ${actuator}, Torque: ${torqueWithFOSVal || outputTorque} Nm\nVoltage: ${voltage}, Freq: ${frequency}`,
       actuator,
       turnType,
       operatingType,
-      torque,
+      torque: torqueWithFOSVal,
+      inputTorqueWOFOS: torqueWOFOSVal,
+      factorOfSafety,
       currentType,
       acType,
       voltage,
@@ -343,6 +371,9 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
     
     if (!editProduct) {
       setDiscount(defaultDiscount);
+      setInputTorqueWOFOS("");
+      setTorque("");
+      setTorqueEntryMode("wo_fos");
       setStemDia("");
     }
   };
@@ -402,14 +433,52 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
               </div>
               
               <div>
-                <label className={labelClass}>Torque (Nm)</label>
-                <input 
-                  type="number" 
-                  min="0" 
-                  value={torque} 
-                  onChange={(e) => setTorque(e.target.value)} 
-                  className={inputClass} 
-                  placeholder="Enter Torque" 
+                <label className={labelClass}>Input Torque (Nm) W/O FOS</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={
+                    torqueEntryMode === "with_fos"
+                      ? (torque === "" ? "" : inputTorqueNum.toFixed(1))
+                      : inputTorqueWOFOS
+                  }
+                  onChange={(e) => {
+                    setTorqueEntryMode("wo_fos");
+                    setInputTorqueWOFOS(e.target.value);
+                  }}
+                  className={inputClass}
+                  placeholder="0.00"
+                />
+              </div>
+
+              <div>
+                <label className={labelClass}>Factor of Safety</label>
+                <div className="relative">
+                  <select value={factorOfSafety} onChange={(e) => setFactorOfSafety(e.target.value)} className={selectClass}>
+                    {safetyOptions.map(opt => <option key={opt}>{opt}</option>)}
+                  </select>
+                  <ChevronDown className="absolute right-3 top-3.5 w-4 h-4 text-gray-400 pointer-events-none" />
+                </div>
+              </div>
+
+              <div>
+                <label className={labelClass}>Input Torque (Nm) With FOS</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={
+                    torqueEntryMode === "with_fos"
+                      ? torque
+                      : (inputTorqueWOFOS === "" ? "" : inputTorqueWithFOS.toFixed(1))
+                  }
+                  onChange={(e) => {
+                    setTorqueEntryMode("with_fos");
+                    setTorque(e.target.value);
+                  }}
+                  className={inputClass}
+                  placeholder="0.00"
                 />
               </div>
               
@@ -545,7 +614,7 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
                       Alternative Model Available:
                     </span>{" "}
                     <span className="text-gray-700">
-                      <strong>{alternativeMatch.model}</strong> ({matchResult.lowerTorque} Nm) is within <strong>{matchResult.diffPercentage}%</strong> of required torque ({torque} Nm).
+                      <strong>{alternativeMatch.model}</strong> ({matchResult.lowerTorque} Nm) is within <strong>{matchResult.diffPercentage}%</strong> of required torque ({inputTorqueWithFOS.toFixed(1)} Nm).
                     </span>
                     <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
                       Selected: <strong>{matchedProduct?.model}</strong> {isUsingAlternativeModel ? "— Lower Torque Option" : "— Standard Match"}
@@ -684,7 +753,7 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
                 <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                 <div>
                   <span className="font-semibold block mb-0.5">
-                    Required Torque: {torque} Nm ({actuator} — {operatingType})
+                    Required Torque with FOS: {inputTorqueWithFOS.toFixed(1)} Nm (Base: {inputTorqueNum.toFixed(1)} Nm + {factorOfSafety} FOS)
                   </span>
                   <strong>{alternativeMatch.model}</strong> delivers <strong>{matchResult.lowerTorque} Nm</strong>, which is within <strong>{matchResult.diffPercentage}%</strong> (<strong>-{matchResult.diffTorque} Nm</strong>) of your required torque.
                 </div>
@@ -796,7 +865,7 @@ export default function ElectricActuator({ onSave, editProduct, onCancel, defaul
                         </div>
                         <div className="flex justify-between">
                           <span>Torque Surplus:</span>
-                          <span className="font-semibold text-emerald-700">+{(matchResult.standardTorque - (Number(torque) || 0)).toFixed(1)} Nm</span>
+                          <span className="font-semibold text-emerald-700">+{(matchResult.standardTorque - inputTorqueWithFOS).toFixed(1)} Nm</span>
                         </div>
                         <div className="flex justify-between text-sm font-bold text-gray-900 pt-1.5 border-t border-gray-100">
                           <span>Unit Price:</span>

@@ -28,9 +28,10 @@ export default function AttachmentManager({
     async function checkAttachment() {
       try {
         setInitialLoading(true);
-        const res = await fetch(`/api/attachment?module=${module}&recordId=${recordId}&action=view`);
+        const res = await fetch(`/api/attachment?module=${module}&recordId=${recordId}&action=check`);
         if (res.ok) {
-          setHasAttachment(true);
+          const data = await res.json();
+          setHasAttachment(Boolean(data.exists));
         } else {
           setHasAttachment(false);
         }

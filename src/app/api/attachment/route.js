@@ -5,8 +5,19 @@ import { uploadAttachment, getAttachment, deleteAttachment, replaceAttachment, Z
  * Helper to handle errors uniformly in the API route
  */
 function handleApiError(error) {
-  console.error("[ATTACHMENT API ERROR]", error);
-  const status = error instanceof ZohoAttachmentError ? (error.status || 400) : 500;
+  const isNotFound = error instanceof ZohoAttachmentError &&
+    error.message?.toLowerCase().includes("attachment not found");
+
+  if (!isNotFound) {
+    console.error("[ATTACHMENT API ERROR]", error);
+  }
+
+  const status = isNotFound
+    ? 404
+    : error instanceof ZohoAttachmentError
+    ? (error.status || 400)
+    : 500;
+
   return NextResponse.json(
     { success: false, error: error.message || "Internal Server Error" },
     { status }
@@ -27,6 +38,18 @@ export async function GET(request) {
 
     if (!module || !recordId) {
       return NextResponse.json({ success: false, error: "Missing module or recordId parameters." }, { status: 400 });
+    }
+
+    if (action === "check") {
+      try {
+        await getAttachment(module, recordId);
+        return NextResponse.json({ success: true, exists: true }, { status: 200 });
+      } catch (err) {
+        if (err instanceof ZohoAttachmentError && err.message?.toLowerCase().includes("attachment not found")) {
+          return NextResponse.json({ success: true, exists: false }, { status: 200 });
+        }
+        throw err;
+      }
     }
 
     const zohoResponse = await getAttachment(module, recordId);

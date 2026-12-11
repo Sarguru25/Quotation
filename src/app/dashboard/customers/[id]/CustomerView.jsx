@@ -57,7 +57,7 @@ export default function CustomerView({ customer, customerId }) {
         </div>
         
         <div className="flex gap-3">
-          <Link href={`/dashboard/quotations?new=true&customerId=${customerId}`} className="flex items-center gap-2 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 px-4 py-2 rounded-lg font-medium shadow-sm transition-all">
+          <Link href={`/dashboard/quotations/new?customerId=${customerId}`} className="flex items-center gap-2 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 px-4 py-2 rounded-lg font-medium shadow-sm transition-all">
             <FileSignature size={16} /> New Quote
           </Link>
           <button className="flex items-center justify-center bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 w-10 h-10 rounded-lg shadow-sm transition-all">
@@ -159,7 +159,7 @@ export default function CustomerView({ customer, customerId }) {
           <div>
             <div className="flex justify-between items-center mb-6">
               <h3 className="text-lg font-semibold text-gray-900">Quotation History</h3>
-              <Link href={`/dashboard/quotations?new=true&customerId=${customerId}`} className="text-sm text-blue-600 font-medium hover:underline flex items-center gap-1">
+              <Link href={`/dashboard/quotations/new?customerId=${customerId}`} className="text-sm text-blue-600 font-medium hover:underline flex items-center gap-1">
                 <Plus size={16}/> Create Quote
               </Link>
             </div>

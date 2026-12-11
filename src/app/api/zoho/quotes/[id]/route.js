@@ -57,6 +57,7 @@ export async function PUT(req, context) {
     });
 
     const quotePayload = {
+      ...(body.customer_id ? { customer_id: body.customer_id } : {}),
       reference_number: body.reference_number,
       date: body.date,
       expiry_date: body.expiry_date,
@@ -170,6 +171,8 @@ export async function PUT(req, context) {
       },
       {
         $set: {
+          ...(body.customer_id ? { customer_id: body.customer_id } : {}),
+          ...(body.customer_name || data?.estimate?.customer_name ? { customer_name: body.customer_name || data?.estimate?.customer_name } : {}),
           reference_number: body.reference_number || data?.estimate?.reference_number || '',
           status: finalStatus,
           rejectedAt: null,

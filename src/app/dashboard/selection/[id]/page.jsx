@@ -173,10 +173,9 @@ export default function SelectionDetailPage({ params }) {
       toast.success("Redirecting to quotation creation with selection items...");
 
       const queryParams = new URLSearchParams();
-      queryParams.set("new", "true");
       queryParams.set("selectionNumber", selection.selection_number);
 
-      router.push(`/dashboard/quotations?${queryParams.toString()}`);
+      router.push(`/dashboard/quotations/new?${queryParams.toString()}`);
     } catch (err) {
       console.error(err);
       toast.error(err.message || "Failed to convert selection to quotation");

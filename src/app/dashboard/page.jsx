@@ -143,7 +143,7 @@ export default function DashboardPage() {
           <div className="px-6 py-5 border-b border-gray-100 flex justify-between items-center bg-gray-50/50 rounded-t-2xl">
             <h2 className="text-lg font-semibold text-gray-900">Recent Quotations</h2>
             <Link
-              href="/dashboard/quotations?new=true"
+              href="/dashboard/quotations/new"
               className="btn-press flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-xl text-sm font-medium shadow-sm shadow-indigo-200 transition-colors"
             >
               <Plus size={16} />

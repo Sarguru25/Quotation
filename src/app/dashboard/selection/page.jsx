@@ -174,10 +174,9 @@ function SelectionListContent() {
       toast.success("Selection converted! Redirecting to Quotation...");
 
       const queryParams = new URLSearchParams();
-      queryParams.set("new", "true");
       queryParams.set("selectionNumber", selection.selection_number);
 
-      router.push(`/dashboard/quotations?${queryParams.toString()}`);
+      router.push(`/dashboard/quotations/new?${queryParams.toString()}`);
     } catch (err) {
       console.error(err);
       toast.error(err.message || "Failed to convert selection to quotation");
