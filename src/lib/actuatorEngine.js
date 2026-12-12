@@ -16,7 +16,7 @@ export function calculateTorqueWithFOS(torque, fos) {
 
 
 export function getActuatorType(failPosition) {
-  if (failPosition === "Fail Stay - Double Acting") {
+  if (failPosition === "Fail Last - Double Acting" || failPosition === "Fail Stay - Double Acting") {
     return "Double Acting (DA)";
   }
 

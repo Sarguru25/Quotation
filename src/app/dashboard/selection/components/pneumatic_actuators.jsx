@@ -320,7 +320,7 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
   const [torqueETC, setTorqueETC] = useState("");
   const [factorOfSafety, setFactorOfSafety] = useState("30%");
   const [airPressure, setAirPressure] = useState("2");
-  const [failPosition, setFailPosition] = useState("Fail Stay - Double Acting");
+  const [failPosition, setFailPosition] = useState("Fail Last - Double Acting");
   const [actuatorSeries, setActuatorSeries] = useState("ZRC");
   const [quantity, setQuantity] = useState(1);
   const [discount, setDiscount] = useState(defaultDiscount);
@@ -378,7 +378,7 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
   const safetyFactorNum = parseFloat(factorOfSafety) / 100;
   const airPressureNum = parseFloat(airPressure);
   const adaptorRequired = shaftProfile !== "Double Square" ? "Yes" : "No";
-  const actuatorType = failPosition === "Fail Stay - Double Acting" ? "Double Acting (DA)" : "Single Acting (SA)";
+  const actuatorType = (failPosition === "Fail Last - Double Acting" || failPosition === "Fail Stay - Double Acting") ? "Double Acting (DA)" : "Single Acting (SA)";
   const isFourTorqueMode = actuatorType === "Single Acting (SA)" && useFourTorques;
 
   const singleTorqueNum = torqueEntryMode === "with_fos"
@@ -539,7 +539,7 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
 
     // Operation Principle
     setOutputOperationPrinciple(
-      failPosition === "Fail Stay - Double Acting"
+      (failPosition === "Fail Last - Double Acting" || failPosition === "Fail Stay - Double Acting")
         ? "Air-to-open and air-to-close (Double Acting)"
         : failPosition === "Fail Open - Single Acting"
           ? "Spring-to-open and air-to-close (Single Acting)"
@@ -627,7 +627,7 @@ export default function PneumaticActuators({ onSave, editProduct, onCancel, defa
       setTorqueETC(editProduct.torqueETC || "");
       setFactorOfSafety(editProduct.factorOfSafety || "30%");
       setAirPressure(editProduct.airPressure || "2");
-      setFailPosition(editProduct.failPosition || "Fail Stay - Double Acting");
+      setFailPosition(editProduct.failPosition === "Fail Stay - Double Acting" ? "Fail Last - Double Acting" : (editProduct.failPosition || "Fail Last - Double Acting"));
       setActuatorSeries(editProduct.actuatorSeries || "ZRC");
       setQuantity(editProduct.quantity || 1);
       setDiscount(editProduct.discount || 0);
